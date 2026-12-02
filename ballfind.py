@@ -4,8 +4,8 @@
     res = find_balls(bgr_image)          # full search
     res = track_balls(bgr_image, prev)   # cheap re-fit around the previous result, falls back to a full search
 
-Result: {"L": {cx, cy, r, score, rms}, "R": {...}, "ok": bool}, with cx, cy, r as fractions of the image
-WIDTH (the convention index.html uses), and score = fraction of the rim that fits the circle (0..1).
+Result: {"L": {cx, cy, r, score, rms}, "R": {...}, "ok": bool}, with cx, cy, r as fractions of the image's LONG
+SIDE (the convention index.html uses; works for landscape and portrait video; "L" is the left or the top ball), and score = fraction of the rim that fits the circle (0..1).
 
 How it works
   1. Candidate circles from three independent cues: Hough circles, the sharp-texture blobs (chrome balls are
@@ -83,6 +83,7 @@ def _refine(g, circle, rng, band=0.14, n=360):
 
 def _candidates(g8):
     h, w = g8.shape
+    w = max(h, w)                       # radii are fractions of the long side
     cands = []
     sm = cv2.GaussianBlur(g8, (0, 0), 1.5)
     for p2 in (45, 32, 24):
@@ -127,11 +128,16 @@ def _dedupe(cs, tol=0.12):
     return out
 
 
-def _pair_ok(a, b, w):
-    A, B = (a, b) if a[0] < b[0] else (b, a)
-    ra, rb = A[2], B[2]
-    return (abs(ra - rb) / max(ra, rb) < 0.25 and abs(A[1] - B[1]) < 0.4 * max(ra, rb)
-            and (B[0] - A[0]) > 1.55 * min(ra, rb) and (B[0] - A[0]) < 4.5 * max(ra, rb))
+def _order(a, b):
+    """Left ball first (or top ball first when the pair is stacked, i.e. the phone is held upright)."""
+    horizontal = abs(a[0] - b[0]) >= abs(a[1] - b[1])
+    return (a, b) if (a[0] < b[0] if horizontal else a[1] < b[1]) else (b, a)
+
+
+def _pair_ok(a, b, w=None):
+    ra, rb = a[2], b[2]
+    d = np.hypot(a[0] - b[0], a[1] - b[1])
+    return abs(ra - rb) / max(ra, rb) < 0.25 and 1.55 * min(ra, rb) < d < 4.5 * max(ra, rb)
 
 
 def _pack(c, w):
@@ -140,15 +146,15 @@ def _pack(c, w):
 
 def _prep(bgr):
     h, w = bgr.shape[:2]
-    s = WORK_W / w
-    small = cv2.resize(bgr, (WORK_W, round(h * s)), interpolation=cv2.INTER_AREA)
+    s = WORK_W / max(h, w)
+    small = cv2.resize(bgr, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA)
     g = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
     return g
 
 
 def find_balls(bgr, seed=0):
     g8 = _prep(bgr)
-    w = g8.shape[1]
+    w = max(g8.shape)
     rng = np.random.default_rng(seed)
     gf = cv2.GaussianBlur(g8, (0, 0), 1.2).astype(np.float32)
     refined = []
@@ -173,7 +179,7 @@ def find_balls(bgr, seed=0):
     if best is None or min(best[1][3], best[2][3]) < 0.28:
         return {"ok": False}
     _, a, b = best
-    A, B = (a, b) if a[0] < b[0] else (b, a)
+    A, B = _order(a, b)
     return {"ok": True, "L": _pack(A, w), "R": _pack(B, w)}
 
 
@@ -182,7 +188,7 @@ def track_balls(bgr, prev, seed=0):
     if not prev or not prev.get("ok"):
         return find_balls(bgr, seed)
     g8 = _prep(bgr)
-    w = g8.shape[1]
+    w = max(g8.shape)
     gf = cv2.GaussianBlur(g8, (0, 0), 1.2).astype(np.float32)
     rng = np.random.default_rng(seed)
     out = {"ok": True}
@@ -193,7 +199,7 @@ def track_balls(bgr, prev, seed=0):
                 or np.hypot(r[0] - p["cx"] * w, r[1] - p["cy"] * w) > 0.12 * r[2]:
             return find_balls(bgr, seed)
         out[k] = _pack(r, w)
-    if not _pair_ok((out["L"]["cx"], out["L"]["cy"], out["L"]["r"]), (out["R"]["cx"], out["R"]["cy"], out["R"]["r"]), 1.0):
+    if not _pair_ok((out["L"]["cx"], out["L"]["cy"], out["L"]["r"]), (out["R"]["cx"], out["R"]["cy"], out["R"]["r"])):
         return find_balls(bgr, seed)
     return out
 

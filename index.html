@@ -33,6 +33,15 @@
   .btns{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}
   #log{font:11px/1.4 ui-monospace,Consolas,monospace;color:var(--mut);white-space:pre-wrap;max-height:120px;overflow:auto}
   .hint{color:var(--mut);font-size:12px;margin:2px 0 4px}
+  .big{font-size:18px;padding:14px 20px}
+  #startBtn{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3}
+  #fs{position:fixed;inset:0;z-index:100;background:#000;touch-action:none;-webkit-user-select:none;user-select:none}
+  #fs[hidden]{display:none}
+  #fsc{width:100%;height:100%;display:block}
+  #fsX{position:absolute;top:max(12px,env(safe-area-inset-top));right:12px;width:56px;height:56px;border-radius:28px;font-size:28px;line-height:1;padding:0;background:rgba(0,0,0,.65);color:#fff;border:2px solid #fff}
+  #fsTxt{position:absolute;left:12px;top:max(12px,env(safe-area-inset-top));right:84px;font:600 15px/1.35 system-ui,sans-serif;color:#fff;text-shadow:0 1px 3px #000,0 0 6px #000;pointer-events:none;white-space:pre-line}
+  #fsHint{position:absolute;left:12px;bottom:max(10px,env(safe-area-inset-bottom));font:13px system-ui,sans-serif;color:#cfd6dd;text-shadow:0 1px 3px #000;pointer-events:none}
+  header .pill.hide{display:none}
 </style>
 </head>
 <body>
@@ -44,12 +53,13 @@
   <span class="pill" id="pPts">3D: -</span>
   <span class="pill" id="pRims">rims: -</span>
   <span class="pill" id="pMp">models: off</span>
+  <button class="primary" id="bFsH" style="margin-left:auto">⛶ Full-screen calibration</button>
 </header>
 <main>
   <div>
     <div class="card">
       <h2>Camera (balls are found automatically; drag a circle only to override for 8 s)</h2>
-      <div id="vidwrap"><video id="vid" playsinline muted loop></video><canvas id="ov"></canvas></div>
+      <div id="vidwrap"><video id="vid" playsinline muted loop></video><canvas id="ov"></canvas><button class="primary big" id="startBtn" hidden>Tap to start the rear camera</button></div>
     </div>
     <div class="card" style="margin-top:12px">
       <h2>Unwrapped views (left ball | right ball)</h2>
@@ -70,12 +80,13 @@
           <button id="bFile">Video file…</button>
           <input type="file" id="file" accept="video/*" hidden>
         </div>
-        <div class="hint">Phone: open the https address printed by receiver.py. Laptop: http://localhost:8080.</div>
+        <div class="hint">The rear camera starts by itself (allow the permission prompt). Hosted on GitHub Pages? OSC needs the receiver: set <b>Bridge URL</b> below to <code>wss://&lt;laptop-ip&gt;:8443/ws</code> (open that https address once first and accept the certificate).</div>
       </fieldset>
       <div id="auto"></div>
       <fieldset><legend>Calibration (automatic)</legend>
         <div class="btns">
           <button id="bFit">Re-detect balls</button>
+          <button class="primary" id="bFs">⛶ Full-screen calibration</button>
           <button id="bSolve">Solve focal length from distance</button>
           <button id="bReset">Reset all</button>
         </div>
@@ -86,6 +97,13 @@
     <div class="card" style="margin-top:12px"><h2>Log</h2><div id="log"></div></div>
   </div>
 </main>
+
+<div id="fs" hidden>
+  <canvas id="fsc"></canvas>
+  <div id="fsTxt"></div>
+  <button id="fsX" aria-label="Exit full screen">✕</button>
+  <div id="fsHint">Exit: ✕, double-tap, or Esc · drag a circle to override</div>
+</div>
 
 <script type="module">
 /* ---------------------------------------------------------------- settings schema */
@@ -111,10 +129,9 @@ const SCHEMA = [
   {k:'ballMm', l:'Ball diameter mm', t:'num', def:80},
   {k:'f35', l:'Focal len (35mm eq)', t:'range', min:15, max:60, step:0.5, def:30},
   {k:'autoCal', l:'Auto ball tracking', t:'check', def:true},
+  {k:'calEngine', l:'Ball finder', t:'select', opts:['auto','browser','receiver'], def:'auto'},
   {k:'autoRate', l:'Auto rate Hz', t:'range', min:1, max:10, step:1, def:5},
   {k:'autoF', l:'Auto focal length', t:'check', def:true},
-  {k:'refit', l:'Fallback refit every N', t:'range', min:0, max:30, step:1, def:3},
-  {k:'smooth', l:'Rim smoothing', t:'range', min:0.05, max:1, step:0.05, def:0.3},
   {g:'OSC out (standard OSC over UDP, via receiver.py)'},
   {k:'oscHost', l:'Host', t:'text', def:'127.0.0.1'},
   {k:'oscPort', l:'Port', t:'num', def:9527},
@@ -126,7 +143,10 @@ const STORE = 'mecap.v2';
 let S = {}, CAL = JSON.parse(JSON.stringify(DEF_CAL));
 try { const j = JSON.parse(localStorage.getItem(STORE) || '{}'); S = j.S || {}; if (j.CAL) CAL = j.CAL; } catch(e){}
 for (const f of SCHEMA) if (f.k && S[f.k] === undefined) S[f.k] = f.def;
-if (!S.wsUrl) S.wsUrl = (location.protocol === 'https:' ? 'wss://' : 'ws://') + (location.host || 'localhost:8080') + '/ws';
+// A static host (GitHub Pages etc.) cannot run the OSC bridge, so there the bridge URL must be typed in.
+const onStaticHost = /(github\.io|githubusercontent\.com|pages\.dev|netlify\.app|vercel\.app)$/.test(location.hostname);
+if (onStaticHost && S.wsUrl && S.wsUrl.includes(location.host)) S.wsUrl = '';
+if (!S.wsUrl && !onStaticHost) S.wsUrl = (location.protocol === 'https:' ? 'wss://' : 'ws://') + (location.host || 'localhost:8080') + '/ws';
 if (location.protocol === 'file:') S.wsUrl = 'ws://localhost:8080/ws';
 const save = () => { try { localStorage.setItem(STORE, JSON.stringify({S, CAL})); } catch(e){} };
 const $ = id => document.getElementById(id);
@@ -172,9 +192,9 @@ function solve3(A,b){ const [a,bb,c]=A[0],[d,e,f]=A[1],[g,h,i]=A[2];
 
 /* ---------------------------------------------------------------- geometry (camera frame: x right, y down, z forward; cm) */
 const video = $('vid');
-let VW = 1280, VH = 720;
-const focalPx = () => S.f35 * VW * 1.25 / 43.2666;            // 16:9 crop of a 4:3 sensor, full width kept
-const circPx = c => ({cx: c.cx * VW, cy: c.cy * VW, r: c.r * VW});
+let VW = 1280, VH = 720, LN = 1280;                          // LN = long side: circles are stored as fractions of it (landscape or portrait)
+const focalPx = () => S.f35 * LN * 1.25 / 43.2666;            // 4:3 sensor, long side kept (16:9 video crops the short side)
+const circPx = c => ({cx: c.cx * LN, cy: c.cy * LN, r: c.r * LN});
 function fitSphere(c){
   const f = focalPx(), R = S.ballMm / 20, n = 48; const A=[[0,0,0],[0,0,0],[0,0,0]], b=[0,0,0];
   for (let k=0;k<n;k++){ const a=2*Math.PI*k/n; let ray=[(c.cx+c.r*Math.cos(a)-VW/2)/f,(c.cy+c.r*Math.sin(a)-VH/2)/f,1]; ray=nrm(ray);
@@ -236,40 +256,135 @@ function renderViews(CL, CR){
   return out;
 }
 
-/* ---------------------------------------------------------------- rim tracking (per-frame re-fit) */
-const small = document.createElement('canvas'), sctx = small.getContext('2d', {willReadFrequently:true});
-let gray = null, GW = 0, GH = 0;
-function grabGray(){
-  GW = 960; GH = Math.round(960*VH/VW); small.width = GW; small.height = GH; sctx.drawImage(video,0,0,GW,GH);
-  const d = sctx.getImageData(0,0,GW,GH).data; gray = new Float32Array(GW*GH);
-  for (let i=0,j=0;i<gray.length;i++,j+=4) gray[i]=.299*d[j]+.587*d[j+1]+.114*d[j+2];
+/* ---------------------------------------------------------------- in-browser ball finder (runs in a Web Worker so the page stays smooth) */
+// Same algorithm as ballfind.py: OpenCV.js proposes circles, a radial edge search + RANSAC refines them, a tracker follows them.
+// Works for landscape and portrait video; results are fractions of the frame's LONG side.
+function bfWorkerSource(){
+  let bfW = 0, bfH = 0, bfRaw = null, bfBlur = null, cvState = 'idle';
+  const post = (text, cls) => self.postMessage({type:'status', text, cls});
+  async function ensureCV(){
+    if (cvState === 'ready') return true; if (cvState === 'failed') return false;
+    post('loading OpenCV…', ''); cvState = 'loading';
+    try { importScripts('https://docs.opencv.org/4.10.0/opencv.js'); } catch(e){ cvState = 'failed'; post('OpenCV failed to load (offline?)', 'bad'); return false; }
+    // Poll for cv.Mat. Never await / .then() the cv object: it is a thenable that resolves to itself and hangs.
+    for (let i = 0; i < 1200; i++){ if (self.cv && self.cv.Mat){ cvState = 'ready'; return true; } await new Promise(r => setTimeout(r, 50)); }
+    cvState = 'failed'; post('OpenCV timed out', 'bad'); return false;
+  }
+  function solve3(A,b){ const [a,bb,c]=A[0],[d,e,f]=A[1],[g,h,i]=A[2];
+    const det=a*(e*i-f*h)-bb*(d*i-f*g)+c*(d*h-e*g); if(Math.abs(det)<1e-12) return null;
+    const x=(b[0]*(e*i-f*h)-bb*(b[1]*i-f*b[2])+c*(b[1]*h-e*b[2]))/det;
+    const y=(a*(b[1]*i-f*b[2])-b[0]*(d*i-f*g)+c*(d*b[2]-b[1]*g))/det;
+    const z=(a*(e*b[2]-b[1]*h)-bb*(d*b[2]-b[1]*g)+b[0]*(d*h-e*g))/det; return [x,y,z]; }
+  function gauss(src, w, h, sigma){
+    const r = Math.ceil(sigma*3), k = new Float32Array(2*r+1); let s = 0; for (let i=-r;i<=r;i++){ k[i+r]=Math.exp(-i*i/(2*sigma*sigma)); s+=k[i+r]; } for (let i=0;i<k.length;i++) k[i]/=s;
+    const tmp = new Float32Array(w*h), out = new Float32Array(w*h);
+    for (let y=0;y<h;y++) for (let x=0;x<w;x++){ let a=0; for (let i=-r;i<=r;i++){ const xx=Math.min(w-1,Math.max(0,x+i)); a+=src[y*w+xx]*k[i+r]; } tmp[y*w+x]=a; }
+    for (let y=0;y<h;y++) for (let x=0;x<w;x++){ let a=0; for (let i=-r;i<=r;i++){ const yy=Math.min(h-1,Math.max(0,y+i)); a+=tmp[yy*w+x]*k[i+r]; } out[y*w+x]=a; }
+    return out;
+  }
+  const bil = (g,w,x,y) => { const x0=x|0, y0=y|0, fx=x-x0, fy=y-y0, i=y0*w+x0; return g[i]*(1-fx)*(1-fy)+g[i+1]*fx*(1-fy)+g[i+w]*(1-fx)*fy+g[i+w+1]*fx*fy; };
+  function fitCircleLS(p){ let sx=0,sy=0,sxx=0,syy=0,sxy=0,sz=0,sxz=0,syz=0; const n=p.length;
+    for (const [x,y] of p){ const z=x*x+y*y; sx+=x;sy+=y;sxx+=x*x;syy+=y*y;sxy+=x*y;sz+=z;sxz+=x*z;syz+=y*z; }
+    const m = solve3([[sxx,sxy,sx],[sxy,syy,sy],[sx,sy,n]],[sxz,syz,sz]); if (!m) return null;
+    const cx=m[0]/2, cy=m[1]/2, r2=m[2]+cx*cx+cy*cy; return r2>0 ? {cx,cy,r:Math.sqrt(r2)} : null; }
+  function ransac(P, r0){
+    const tol = .012*r0; let best = null;
+    for (let it=0; it<120; it++){ const q=[P[Math.random()*P.length|0],P[Math.random()*P.length|0],P[Math.random()*P.length|0]]; const c=fitCircleLS(q);
+      if (!c || c.r>r0*1.4 || c.r<r0*.6) continue; let n=0; for (const [x,y] of P) if (Math.abs(Math.hypot(x-c.cx,y-c.cy)-c.r)<tol) n++; if (!best||n>best.n) best={n,c}; }
+    if (!best || best.n < 20) return null; let c = best.c, inl = [];
+    for (let i=0;i<3;i++){ inl = P.filter(([x,y]) => Math.abs(Math.hypot(x-c.cx,y-c.cy)-c.r)<tol); if (inl.length<20) break; c = fitCircleLS(inl) || c; }
+    if (inl.length < 20) return null; let e=0; for (const [x,y] of inl) e += (Math.hypot(x-c.cx,y-c.cy)-c.r)**2;
+    return {c, nIn: inl.length, rms: Math.sqrt(e/inl.length)};
+  }
+  function refine(c, band=.14){                       // c in px -> {cx,cy,r,score,rms} or null
+    const w=bfW, h=bfH, g=bfBlur, n=360, nr=110, pts=[], str=[], prof=new Float32Array(nr), inb=new Uint8Array(nr);
+    for (let a=0;a<n;a++){ const ca=Math.cos(a*2*Math.PI/n), sa=Math.sin(a*2*Math.PI/n);
+      for (let i=0;i<nr;i++){ const rr=c.r*(1-band)+2*band*c.r*i/(nr-1), x=c.cx+ca*rr, y=c.cy+sa*rr; if (x<0||y<0||x>=w-1||y>=h-1){ inb[i]=0; prof[i]=0; } else { inb[i]=1; prof[i]=bil(g,w,x,y); } }
+      let best=0, bi=-1; for (let i=0;i<nr-4;i++){ if (!inb[i]||!inb[i+4]) continue; const gr=Math.abs(prof[i+4]-prof[i]); if (gr>best){ best=gr; bi=i+2; } }
+      if (bi>=0){ const rr=c.r*(1-band)+2*band*c.r*bi/(nr-1); pts.push([c.cx+ca*rr, c.cy+sa*rr]); str.push(best); } }
+    if (pts.length < 40) return null; const thr = [...str].sort((p,q)=>p-q)[Math.floor(str.length*.4)];
+    const P = pts.filter((_,i) => str[i] >= thr); if (P.length < 40) return null; const o = ransac(P, c.r); if (!o) return null;
+    return {cx:o.c.cx, cy:o.c.cy, r:o.c.r, score:o.nIn/P.length, rms:o.rms};
+  }
+  function candidates(){
+    const cv = self.cv, L = Math.max(bfW, bfH), out = [], dels = []; const M = (...a) => { const m = new cv.Mat(...a); dels.push(m); return m; };
+    try {
+      const src = cv.matFromArray(bfH, bfW, cv.CV_8UC1, bfRaw); dels.push(src);
+      const sm = M(); cv.GaussianBlur(src, sm, new cv.Size(0,0), 1.5);
+      for (const p2 of [45,32,24]){ const circ = M(); cv.HoughCircles(sm, circ, cv.HOUGH_GRADIENT, 1, .12*L, 110, p2, Math.round(.09*L), Math.round(.30*L));
+        for (let i=0;i<Math.min(8,circ.cols);i++) out.push({cx:circ.data32F[i*3], cy:circ.data32F[i*3+1], r:circ.data32F[i*3+2]}); }
+      // sharp-texture blobs: the balls are full of detail while the background is defocused
+      const b1 = M(); cv.GaussianBlur(src, b1, new cv.Size(0,0), 1.0); const lap = M(); cv.Laplacian(b1, lap, cv.CV_32F); const l8 = M(); cv.convertScaleAbs(lap, l8);
+      const tex = M(); cv.GaussianBlur(l8, tex, new cv.Size(0,0), 4.5);
+      const samp = []; for (let i=0;i<tex.data.length;i+=7) samp.push(tex.data[i]); samp.sort((a,b)=>a-b);
+      for (const q of [.55,.65,.75]){ const m = M(); cv.threshold(tex, m, samp[Math.floor(samp.length*q)], 255, cv.THRESH_BINARY);
+        const k1 = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(11,11)), k2 = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(7,7)); dels.push(k1, k2);
+        cv.morphologyEx(m, m, cv.MORPH_CLOSE, k1); cv.morphologyEx(m, m, cv.MORPH_OPEN, k2);
+        const cn = new cv.MatVector(), hi = M(); cv.findContours(m, cn, hi, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+        for (let i=0;i<cn.size();i++){ const c = cn.get(i); if (cv.contourArea(c) >= Math.PI*(.09*L)**2*.5){ const e = cv.minEnclosingCircle(c); if (e.radius>.09*L && e.radius<.32*L) out.push({cx:e.center.x, cy:e.center.y, r:e.radius}); } c.delete(); }
+        cn.delete(); }
+    } finally { for (const m of dels) { try { m.delete(); } catch(e){} } }
+    return out;
+  }
+  const pairOk = (a,b) => { const d = Math.hypot(a.cx-b.cx, a.cy-b.cy), mn = Math.min(a.r,b.r), mx = Math.max(a.r,b.r); return Math.abs(a.r-b.r)/mx < .25 && d > 1.55*mn && d < 4.5*mx; };
+  const order = (a,b) => { const hor = Math.abs(a.cx-b.cx) >= Math.abs(a.cy-b.cy); return (hor ? a.cx < b.cx : a.cy < b.cy) ? [a,b] : [b,a]; };
+  const pack = c => { const L = Math.max(bfW, bfH); return {cx:c.cx/L, cy:c.cy/L, r:c.r/L, score:c.score, rms:c.rms}; };
+  async function find(){
+    if (!(await ensureCV())) return {ok:false, state:'error'};
+    const L = Math.max(bfW, bfH), raw = [];
+    for (const c of candidates()) if (raw.every(o => Math.hypot(c.cx-o.cx, c.cy-o.cy) > .15*c.r || Math.abs(c.r-o.r) > .15*c.r)) raw.push(c);
+    const ref = []; for (const c of raw.slice(0,16)){ const r = refine(c); if (r && r.r > .09*L && r.r < .30*L) ref.push(r); }
+    ref.sort((a,b) => b.score - a.score); const ded = []; for (const c of ref) if (ded.every(o => Math.hypot(c.cx-o.cx, c.cy-o.cy) > .12*c.r || Math.abs(c.r-o.r) > .12*c.r)) ded.push(c);
+    let best = null;
+    for (let i=0;i<ded.length;i++) for (let j=i+1;j<ded.length;j++){ const a=ded[i], b=ded[j]; if (!pairOk(a,b)) continue;
+      const q = Math.min(a.score,b.score) + .3*(a.score+b.score) - 3*(a.rms+b.rms)/(a.r+b.r); if (!best || q > best.q) best = {q,a,b}; }
+    if (!best || Math.min(best.a.score, best.b.score) < .28) return {ok:false, state:'searching'};
+    const [A,B] = order(best.a, best.b); return {ok:true, state:'locked', L:pack(A), R:pack(B)};
+  }
+  const tracker = {prev:null, hist:[], rejects:0, lost:0, lastSearch:-1e9,
+    reset(){ this.prev = null; this.hist = []; this.rejects = 0; this.lost = 0; this.lastSearch = -1e9; },
+    async update(){
+      const L = Math.max(bfW, bfH); let r = null;
+      if (this.prev){ r = {ok:true}; for (const k of ['L','R']){ const p = this.prev[k], f = refine({cx:p.cx*L, cy:p.cy*L, r:p.r*L}, .10);
+          if (!f || f.score < .25 || Math.abs(f.r/(p.r*L)-1) > .08 || Math.hypot(f.cx-p.cx*L, f.cy-p.cy*L) > .12*f.r){ r = null; break; } r[k] = pack(f); }
+        if (r && !pairOk({cx:r.L.cx,cy:r.L.cy,r:r.L.r},{cx:r.R.cx,cy:r.R.cy,r:r.R.r})) r = null; }
+      if (!r){                                                       // lost: search again, but not more often than once a second
+        const now = Date.now(); if (now - this.lastSearch < 1000) return this.prev && this.lost <= 10 ? {ok:false, state:'held', L:this.prev.L, R:this.prev.R} : {ok:false, state:'searching'};
+        this.lastSearch = now; r = await find();
+        if (!r.ok){ this.lost++; return r.state === 'error' ? r : (this.prev && this.lost <= 10 ? {ok:false, state:'held', L:this.prev.L, R:this.prev.R} : {ok:false, state:'searching'}); } }
+      this.lost = 0;
+      if (this.hist.length >= 5 && this.rejects < 5){ const h = this.hist.slice(-8), med = k => h.map(x => x[k].r).sort((a,b)=>a-b)[h.length>>1];
+        if (Math.max(Math.abs(r.L.r/med('L')-1), Math.abs(r.R.r/med('R')-1)) > .10){ this.rejects++; return {ok:true, state:'held', L:this.prev.L, R:this.prev.R}; } }
+      this.rejects = 0; this.prev = {L:r.L, R:r.R}; this.hist.push(this.prev); if (this.hist.length > 12) this.hist.shift();
+      return {ok:true, state:'locked', L:r.L, R:r.R};
+    }};
+  self.onmessage = async e => { const m = e.data;
+    if (m.type === 'reset'){ tracker.reset(); return; }
+    if (m.type === 'frame'){ bfW = m.w; bfH = m.h; bfRaw = m.gray; bfBlur = gauss(bfRaw, bfW, bfH, 1.2);
+      let res; try { res = await tracker.update(); } catch(err){ res = {ok:false, state:'error', error:String(err && err.message || err)}; }
+      self.postMessage({type:'result', res}); } };
 }
-const g2 = (x,y) => { x=Math.max(0,Math.min(GW-1.001,x)); y=Math.max(0,Math.min(GH-1.001,y)); const x0=x|0,y0=y|0,fx=x-x0,fy=y-y0,i=y0*GW+x0;
-  return gray[i]*(1-fx)*(1-fy)+gray[i+1]*fx*(1-fy)+gray[i+GW]*(1-fx)*fy+gray[i+GW+1]*fx*fy; };
-function fitCircleLS(p){ let sx=0,sy=0,sxx=0,syy=0,sxy=0,sz=0,sxz=0,syz=0; const n=p.length;
-  for(const [x,y] of p){const z=x*x+y*y; sx+=x;sy+=y;sxx+=x*x;syy+=y*y;sxy+=x*y;sz+=z;sxz+=x*z;syz+=y*z;}
-  const m=solve3([[sxx,sxy,sx],[sxy,syy,sy],[sx,sy,n]],[sxz,syz,sz]); if(!m) return null;
-  const cx=m[0]/2, cy=m[1]/2, r2=m[2]+cx*cx+cy*cy; return r2>0?{cx,cy,r:Math.sqrt(r2)}:null; }
-function refitRim(c){            // c in video px -> refined circle in video px, or null
-  const k = GW/VW, cx=c.cx*k, cy=c.cy*k, r=c.r*k, pts=[], str=[];
-  for (let a=0;a<360;a+=2){ const ca=Math.cos(rad(a)), sa=Math.sin(rad(a)); let best=0, br=0;
-    for (let rr=r*.88; rr<r*1.12; rr+=1){ const gp=g2(cx+ca*(rr+2),cy+sa*(rr+2)), gm=g2(cx+ca*(rr-2),cy+sa*(rr-2)), gr=Math.abs(gp-gm); if(gr>best){best=gr;br=rr;} }
-    pts.push([cx+ca*br,cy+sa*br]); str.push(best); }
-  const thr = [...str].sort((a,b)=>a-b)[Math.floor(str.length*.4)]; const P = pts.filter((_,i)=>str[i]>=thr); if (P.length<30) return null;
-  let bestIn=null; const tol=.012*r;
-  for (let it=0;it<250;it++){ const q=[P[Math.random()*P.length|0],P[Math.random()*P.length|0],P[Math.random()*P.length|0]]; const cc=fitCircleLS(q); if(!cc||cc.r>r*1.4||cc.r<r*.6) continue;
-    const inl=P.filter(([x,y])=>Math.abs(Math.hypot(x-cc.cx,y-cc.cy)-cc.r)<tol); if(!bestIn||inl.length>bestIn.length) bestIn=inl; }
-  if(!bestIn||bestIn.length<25) return null; let cc=fitCircleLS(bestIn);
-  for(let i=0;i<3&&cc;i++){ const inl=P.filter(([x,y])=>Math.abs(Math.hypot(x-cc.cx,y-cc.cy)-cc.r)<tol); if(inl.length<25) break; cc=fitCircleLS(inl)||cc; }
-  if(!cc) return null; return {cx:cc.cx/k, cy:cc.cy/k, r:cc.r/k, n:bestIn.length};
+
+const BF_LONG = 640;
+const bfCanvas = document.createElement('canvas'), bfCtx = bfCanvas.getContext('2d', {willReadFrequently:true});
+let bfWorker = null, bfWaiter = null;
+function bfStart(){
+  if (bfWorker) return;
+  try { bfWorker = new Worker(URL.createObjectURL(new Blob(['(' + bfWorkerSource.toString() + ')()'], {type:'text/javascript'}))); }
+  catch(e){ log('ball finder worker unavailable: ' + e.message); return; }
+  bfWorker.onmessage = e => { const m = e.data;
+    if (m.type === 'status') setRims(m.text, m.cls || '');
+    else if (m.type === 'result'){ const w = bfWaiter; bfWaiter = null; if (w) w(m.res); } };
+  bfWorker.onerror = e => { log('ball finder: ' + (e.message || 'worker error')); const w = bfWaiter; bfWaiter = null; if (w) w({ok:false, state:'error'}); };
 }
-function refitBoth(force){
-  grabGray(); let changed=false;
-  for (const key of ['L','R']){ const old=circPx(CAL[key]), nw=refitRim(old);
-    if (!nw) continue; if (!force && (Math.abs(nw.r/old.r-1)>.06 || Math.hypot(nw.cx-old.cx,nw.cy-old.cy)>.1*old.r)) continue;
-    const a = force ? 1 : S.smooth; CAL[key] = {cx:(old.cx+(nw.cx-old.cx)*a)/VW, cy:(old.cy+(nw.cy-old.cy)*a)/VW, r:(old.r+(nw.r-old.r)*a)/VW}; changed=true; }
-  if (changed) save(); return changed;
-}
+const bfTracker = {
+  reset(){ if (bfWorker) bfWorker.postMessage({type:'reset'}); },
+  update(){
+    bfStart(); if (!bfWorker) return Promise.resolve({ok:false, state:'error'});
+    const s = BF_LONG / Math.max(VW, VH), w = Math.round(VW*s), h = Math.round(VH*s); bfCanvas.width = w; bfCanvas.height = h; bfCtx.drawImage(video, 0, 0, w, h);
+    const d = bfCtx.getImageData(0, 0, w, h).data, gray = new Uint8Array(w*h); for (let i=0,j=0;i<gray.length;i++,j+=4) gray[i] = (77*d[j] + 150*d[j+1] + 29*d[j+2]) >> 8;
+    return new Promise(res => { bfWaiter = res; bfWorker.postMessage({type:'frame', w, h, gray}, [gray.buffer]); });
+  }};
 
 /* ---------------------------------------------------------------- MediaPipe */
 const MP_VER = '0.10.14', MP_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}`;
@@ -361,7 +476,9 @@ function oscPacket(addr, ints, floats){
 }
 let ws = null, wsOpen = false, sentBytes = 0;
 function connectWS(){
-  try { if (ws) ws.close(); } catch(e){}
+  try { if (ws) { ws.onclose = null; ws.close(); } } catch(e){}
+  wsOpen = false;
+  if (!S.wsUrl) { $('pWs').textContent = 'bridge: not set'; $('pWs').className = 'pill'; return; }
   try { ws = new WebSocket(S.wsUrl); } catch(e){ log('bad bridge URL'); return; }
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => { wsOpen = true; pushOscTarget(); $('pWs').textContent='bridge: connected'; $('pWs').className='pill ok'; log('bridge connected ' + S.wsUrl); };
@@ -414,6 +531,7 @@ function emit(res, det, size){
 /* ---------------------------------------------------------------- source handling */
 let stream = null, ready = false, wake = null;
 async function useStream(constraints){
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('camera needs https (or localhost)');
   stop(); const [w,h] = S.camRes.split('x').map(Number);
   const c = {audio:false, video:{...constraints, width:{ideal:w}, height:{ideal:h}, frameRate:{ideal:S.fps}}};
   stream = await navigator.mediaDevices.getUserMedia(c); video.srcObject = stream; await video.play(); onVideoReady();
@@ -422,9 +540,10 @@ async function useStream(constraints){
   try { wake = await navigator.wakeLock?.request('screen'); } catch(e){}
 }
 function stop(){ ready = false; if (stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; } video.srcObject = null; }
-function onVideoReady(){ VW = video.videoWidth; VH = video.videoHeight; ov.width = VW; ov.height = VH; ready = true; lockCount = 0; fSolved = false; try { if (calOpen) calWs.send('reset'); } catch(e){} geoInfo(); }
+function onVideoReady(){ VW = video.videoWidth; VH = video.videoHeight; LN = Math.max(VW, VH); ov.width = VW; ov.height = VH; ready = true; $('startBtn').hidden = true; resetCal(); geoInfo(); }
 async function useFile(url){ stop(); video.src = url; video.loop = true; await video.play(); onVideoReady(); log(`file ${VW}x${VH}`); }
-$('bRear').onclick = () => useStream({facingMode:{ideal:'environment'}}).catch(e=>log('camera: '+e.message));
+const startRear = () => useStream({facingMode:{ideal:'environment'}}).catch(e => { log('camera: ' + e.message); if (!ready) $('startBtn').hidden = false; });
+$('bRear').onclick = startRear; $('startBtn').onclick = startRear;
 $('bFront').onclick = () => useStream({facingMode:{ideal:'user'}}).catch(e=>log('camera: '+e.message));
 $('bFile').onclick = () => $('file').click();
 $('file').onchange = e => { const f = e.target.files[0]; if (f) useFile(URL.createObjectURL(f)).catch(er=>log('video: '+er.message)); };
@@ -433,15 +552,18 @@ video.addEventListener('loadedmetadata', () => { if (video.videoWidth) onVideoRe
 /* ---------------------------------------------------------------- overlay + circle dragging */
 const ov = $('ov'), octx = ov.getContext('2d');
 let drag = null;
-const evPt = e => { const r = ov.getBoundingClientRect(); return {x:(e.clientX-r.left)/r.width*VW, y:(e.clientY-r.top)/r.height*VW*VH/VW}; };
-ov.addEventListener('pointerdown', e => { const p = evPt(e); let best=null;
-  for (const k of ['L','R']){ const c=circPx(CAL[k]), d=Math.hypot(p.x-c.cx,p.y-c.cy);
-    const cand = d<c.r*.6 ? {k,mode:'move',score:d} : (Math.abs(d-c.r)<c.r*.2 ? {k,mode:'size',score:Math.abs(d-c.r)} : null);
-    if (cand && (!best||cand.score<best.score)) best=cand; }
-  if (best){ drag={...best, off:null}; ov.setPointerCapture(e.pointerId); const c=circPx(CAL[best.k]); drag.off=[p.x-c.cx,p.y-c.cy]; } });
-ov.addEventListener('pointermove', e => { if(!drag) return; const p=evPt(e), c=CAL[drag.k];
-  if (drag.mode==='move'){ c.cx=(p.x-drag.off[0])/VW; c.cy=(p.y-drag.off[1])/VW; } else c.r=Math.hypot(p.x-c.cx*VW,p.y-c.cy*VW)/VW; });
-ov.addEventListener('pointerup', () => { if (drag){ drag=null; manualUntil = performance.now() + 8000; setRims('manual (8 s)'); save(); geoInfo(); } });
+const evPt = e => { const r = ov.getBoundingClientRect(); return {x:(e.clientX-r.left)/r.width*VW, y:(e.clientY-r.top)/r.height*VH}; };
+function dragBegin(p){ let best = null;
+  for (const k of ['L','R']){ const c = circPx(CAL[k]), d = Math.hypot(p.x-c.cx, p.y-c.cy);
+    const cand = d < c.r*.6 ? {k, mode:'move', score:d} : (Math.abs(d-c.r) < c.r*.2 ? {k, mode:'size', score:Math.abs(d-c.r)} : null);
+    if (cand && (!best || cand.score < best.score)) best = cand; }
+  if (!best) return false; const c = circPx(CAL[best.k]); drag = {...best, off:[p.x-c.cx, p.y-c.cy]}; return true; }
+function dragMove(p){ if (!drag) return; const c = CAL[drag.k];
+  if (drag.mode === 'move'){ c.cx = (p.x-drag.off[0])/LN; c.cy = (p.y-drag.off[1])/LN; } else c.r = Math.hypot(p.x-c.cx*LN, p.y-c.cy*LN)/LN; }
+function dragEnd(){ if (!drag) return false; drag = null; manualUntil = performance.now() + 8000; setRims('manual (8 s)'); save(); geoInfo(); return true; }
+ov.addEventListener('pointerdown', e => { if (dragBegin(evPt(e))) ov.setPointerCapture(e.pointerId); });
+ov.addEventListener('pointermove', e => dragMove(evPt(e)));
+ov.addEventListener('pointerup', dragEnd);
 function drawOverlay(){
   octx.clearRect(0,0,VW,VH); octx.lineWidth = Math.max(2, VW/500);
   for (const [k,col] of [['L','#5cc8ff'],['R','#ffb85c']]){ const c=circPx(CAL[k]); octx.strokeStyle=col; octx.beginPath(); octx.arc(c.cx,c.cy,c.r,0,7); octx.stroke();
@@ -481,61 +603,103 @@ function geoInfo(){
   $('geo').textContent = `left ball ${len(CL).toFixed(1)} cm, right ${len(CR).toFixed(1)} cm from lens · spacing ${len(sub(CR,CL)).toFixed(1)} cm · f=${focalPx().toFixed(0)} px`;
   return [CL, CR];
 }
-$('bFit').onclick = () => { if(!ready) return; manualUntil = 0;
-  if (calActive()) { calWs.send('reset'); lockCount = 0; fSolved = false; log('searching for the balls…'); return; }
-  const ok = refitBoth(true); log(ok ? 'rims fitted (browser fallback)' : 'rim fit failed: start receiver.py for automatic detection'); geoInfo(); };
+$('bFit').onclick = () => { if (!ready) return; resetCal(); setRims('searching…', 'bad'); log('searching for the balls…'); };
 function solveF(d){ let lo=15, hi=60;
   for (let i=0;i<40;i++){ const mid=(lo+hi)/2; S.f35=mid; const g=[fitSphere(circPx(CAL.L)), fitSphere(circPx(CAL.R))]; const mean=g[0]&&g[1]?(len(g[0])+len(g[1]))/2:1e9; if(mean<d) lo=mid; else hi=mid; }
   setSetting('f35', Math.round((lo+hi)/2*10)/10); log(`focal length solved: ${S.f35} mm eq for ${d} cm`); geoInfo(); }
 $('bSolve').onclick = () => { const d = parseFloat($('solveD').value); if(ready && d) solveF(d); };
 $('bReset').onclick = () => { localStorage.removeItem(STORE); location.reload(); };
-function onSetting(k){ if (['body','hands','face','poseModel','minConf'].includes(k)) ensureModels(); if (k==='oscHost'||k==='oscPort') pushOscTarget(); if (k==='wsUrl') { connectWS(); connectCal(); } if (k==='autoCal') { lockCount = 0; setRims(S.autoCal ? 'waiting…' : 'manual'); if (S.autoCal && calOpen) calWs.send('reset'); } if (['f35','ballMm'].includes(k)) geoInfo(); }
+function onSetting(k){ if (['body','hands','face','poseModel','minConf'].includes(k)) ensureModels(); if (k==='oscHost'||k==='oscPort') pushOscTarget(); if (k==='wsUrl') { connectWS(); connectCal(); } if (k==='autoCal' || k==='calEngine') { resetCal(); setRims(S.autoCal ? 'starting…' : 'manual'); } if (['f35','ballMm'].includes(k)) geoInfo(); }
 
-/* ---------------------------------------------------------------- automatic ball calibration (OpenCV on the receiver) */
-let calWs = null, calOpen = false, calLast = 0, calSent = 0, calBusy = false, manualUntil = 0, lockCount = 0, fSolved = false;
+/* ---------------------------------------------------------------- automatic ball calibration (browser OpenCV.js, or OpenCV on the receiver) */
+let calWs = null, calOpen = false, calLast = 0, calSent = 0, calBusy = false, bfBusy = false, bfLast = 0, manualUntil = 0, lockCount = 0, fSolved = false, calLocked = false;
 const calCanvas = document.createElement('canvas');
-const calActive = () => S.autoCal && calOpen && performance.now() - calLast < 3000;
+const calActive = () => S.autoCal && performance.now() - calLast < 3000;
 function setRims(t, cls=''){ const e = $('pRims'); e.textContent = 'rims: ' + t; e.className = 'pill ' + cls; }
+function resetCal(){ bfTracker.reset(); try { if (calOpen) calWs.send('reset'); } catch(e){} lockCount = 0; fSolved = false; manualUntil = 0; calLocked = false; }
 function connectCal(){
   try { if (calWs) { calWs.onclose = null; calWs.close(); } } catch(e){}
+  calOpen = false; if (!S.wsUrl) return;
   try { calWs = new WebSocket(S.wsUrl.replace(/\/ws$/, '/cal')); } catch(e){ return; }
   calWs.onopen = () => { calOpen = true; calBusy = false; };
-  calWs.onclose = () => { calOpen = false; setRims(S.autoCal ? 'auto off (no receiver)' : 'manual', 'bad'); setTimeout(connectCal, 2000); };
+  calWs.onclose = () => { calOpen = false; setTimeout(connectCal, 3000); };
   calWs.onerror = () => {};
-  calWs.onmessage = e => { calBusy = false; let m; try { m = JSON.parse(e.data); } catch(_) { return; } if (m.type === 'cal') applyCal(m); };
+  calWs.onmessage = e => { calBusy = false; let m; try { m = JSON.parse(e.data); } catch(_) { return; } if (m.type === 'cal') applyCal(m, 'receiver'); };
 }
-function applyCal(m){
+function applyCal(m, engine){
   if (m.error) { setRims('error', 'bad'); log(m.error); return; }
   calLast = performance.now();
   if (performance.now() < manualUntil) return;
-  if (!m.L || !m.R) { setRims(m.state === 'searching' ? 'searching…' : 'lost', 'bad'); lockCount = 0; return; }
-  const a = m.state === 'locked' ? 0.6 : 0;
-  for (const k of ['L','R']) for (const f of ['cx','cy','r']) CAL[k][f] = a ? CAL[k][f] + (m[k][f] - CAL[k][f]) * a : CAL[k][f];
-  if (m.state === 'locked') { lockCount++; setRims(`locked ${m.L.score.toFixed(2)}/${m.R.score.toFixed(2)}`, 'ok'); if (lockCount === 1) for (const k of ['L','R']) CAL[k] = {cx:m[k].cx, cy:m[k].cy, r:m[k].r}; }
-  else setRims('held', ''); 
+  calLocked = false;
+  if (!m.L || !m.R) { setRims(m.state === 'error' ? 'error (no OpenCV)' : 'searching…', 'bad'); lockCount = 0; return; }
+  if (m.state === 'locked') {
+    const first = lockCount === 0; lockCount++; calLocked = true;
+    for (const k of ['L','R']) for (const f of ['cx','cy','r']) CAL[k][f] = first ? m[k][f] : CAL[k][f] + (m[k][f] - CAL[k][f]) * 0.6;
+    setRims(`locked ${m.L.score.toFixed(2)}/${m.R.score.toFixed(2)} · ${engine}`, 'ok');
+  } else setRims(`held · ${engine}`, '');
   if (lockCount >= 3 && S.autoF && !fSolved) { fSolved = true; const d = parseFloat($('solveD').value); if (d) solveF(d); }
   if (lockCount % 10 === 0) save();
 }
 function calTick(){
-  if (!S.autoCal || !calOpen || !ready || video.readyState < 2) return;
-  const now = performance.now(); if (calBusy && now - calSent > 3000) calBusy = false;
-  if (calBusy || now < manualUntil || now - calSent < 1000 / S.autoRate) return;
-  calCanvas.width = 960; calCanvas.height = Math.round(960 * VH / VW); calCanvas.getContext('2d').drawImage(video, 0, 0, calCanvas.width, calCanvas.height);
-  calBusy = true; calSent = now;
-  calCanvas.toBlob(b => { if (b && calOpen) b.arrayBuffer().then(buf => calWs.send(buf)); else calBusy = false; }, 'image/jpeg', 0.8);
+  if (!S.autoCal || !ready || video.readyState < 2) return;
+  const now = performance.now(); if (now < manualUntil) return;
+  const useRx = S.calEngine === 'receiver' || (S.calEngine === 'auto' && calOpen);
+  if (useRx) {
+    if (!calOpen) return; if (calBusy && now - calSent > 3000) calBusy = false;
+    if (calBusy || now - calSent < 1000 / S.autoRate) return;
+    const long = 960, s = long / Math.max(VW, VH); calCanvas.width = Math.round(VW * s); calCanvas.height = Math.round(VH * s); calCanvas.getContext('2d').drawImage(video, 0, 0, calCanvas.width, calCanvas.height);
+    calBusy = true; calSent = now;
+    calCanvas.toBlob(b => { if (b && calOpen) b.arrayBuffer().then(buf => calWs.send(buf)); else calBusy = false; }, 'image/jpeg', 0.8);
+  } else {
+    if (bfBusy || now - bfLast < 1000 / S.autoRate) return; bfBusy = true; bfLast = now;
+    bfTracker.update().then(m => applyCal(m, 'browser')).catch(e => { log('ball finder: ' + (e.message || e)); setRims('error', 'bad'); }).finally(() => { bfBusy = false; });
+  }
 }
 setInterval(calTick, 50);
-setRims(S.autoCal ? 'waiting for receiver' : 'manual');
+setRims(S.autoCal ? 'starting…' : 'manual');
+setTimeout(() => { if (S.autoCal && S.calEngine !== 'receiver' && !calOpen) bfStart(); }, 2500);   // browser engine only if no receiver answered
+
+/* ---------------------------------------------------------------- full-screen calibration view */
+const fsEl = $('fs'), fsc = $('fsc'), fsx = fsc.getContext('2d'); let fsOn = false, fsT = {sc:1, ox:0, oy:0, k:1}, fsLastTap = 0, fsMoved = false;
+function setFs(on){ fsOn = on; fsEl.hidden = !on; document.body.style.overflow = on ? 'hidden' : '';
+  if (on) { try { document.documentElement.requestFullscreen?.({navigationUI:'hide'})?.catch(() => {}); } catch(e){} }
+  else if (document.fullscreenElement) { try { document.exitFullscreen()?.catch(() => {}); } catch(e){} } }
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && fsOn) setFs(false); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && fsOn) setFs(false); });
+$('fsX').onclick = () => setFs(false); $('bFsH').onclick = () => setFs(true); $('bFs').onclick = () => setFs(true);
+const fsPt = e => { const r = fsc.getBoundingClientRect(), k = fsc.width / r.width; return {x:((e.clientX - r.left) * k - fsT.ox) / fsT.sc, y:((e.clientY - r.top) * k - fsT.oy) / fsT.sc}; };
+fsc.addEventListener('pointerdown', e => { fsMoved = false; if (dragBegin(fsPt(e))) fsc.setPointerCapture(e.pointerId); });
+fsc.addEventListener('pointermove', e => { if (drag) { fsMoved = true; dragMove(fsPt(e)); } });
+fsc.addEventListener('pointerup', () => { if (dragEnd() && fsMoved) return; const t = performance.now(); if (t - fsLastTap < 350) setFs(false); fsLastTap = t; });
+function drawFS(){
+  const dpr = Math.min(window.devicePixelRatio || 1, 2), cw = Math.round(fsc.clientWidth * dpr), ch = Math.round(fsc.clientHeight * dpr);
+  if (fsc.width !== cw || fsc.height !== ch) { fsc.width = cw; fsc.height = ch; }
+  fsx.fillStyle = '#000'; fsx.fillRect(0, 0, cw, ch); if (!ready) return;
+  const sc = Math.min(cw / VW, ch / VH), ox = (cw - VW * sc) / 2, oy = (ch - VH * sc) / 2; fsT = {sc, ox, oy};
+  try { fsx.drawImage(video, ox, oy, VW * sc, VH * sc); } catch(e){}
+  const col = calLocked ? ['#5cf0a8', '#5cf0a8'] : ['#5cc8ff', '#ffb85c'];
+  fsx.lineWidth = Math.max(3, 3 * dpr); fsx.font = `600 ${Math.round(18 * dpr)}px system-ui,sans-serif`;
+  ['L', 'R'].forEach((k, i) => { const c = circPx(CAL[k]), x = ox + c.cx * sc, y = oy + c.cy * sc, r = c.r * sc;
+    fsx.strokeStyle = col[i]; fsx.beginPath(); fsx.arc(x, y, r, 0, 7); fsx.stroke();
+    fsx.beginPath(); fsx.moveTo(x - 14 * dpr, y); fsx.lineTo(x + 14 * dpr, y); fsx.moveTo(x, y - 14 * dpr); fsx.lineTo(x, y + 14 * dpr); fsx.stroke();
+    fsx.fillStyle = '#fff'; fsx.shadowColor = '#000'; fsx.shadowBlur = 6; fsx.fillText(k === 'L' ? 'left ball' : 'right ball', x - r * .6, y - r - 8 * dpr); fsx.shadowBlur = 0; });
+  // the real unwrapped views, bottom-right corner
+  const size = Math.round(Math.min(cw, ch) * (cw > ch ? 0.34 : 0.26)), m = Math.round(10 * dpr), stack = 2 * size + 3 * m > cw;
+  [[vL, 'left view'], [vR, 'right view']].forEach(([cv_, label], i) => {
+    const x = cw - size - m - (stack ? 0 : (1 - i) * (size + m)), y = ch - size - m - (stack ? (1 - i) * (size + m) : 0);
+    fsx.fillStyle = '#000'; fsx.fillRect(x, y, size, size); if (cv_.width) fsx.drawImage(cv_, x, y, size, size);
+    fsx.strokeStyle = '#fff'; fsx.lineWidth = 2 * dpr; fsx.strokeRect(x, y, size, size); fsx.fillStyle = '#fff'; fsx.font = `600 ${Math.round(14 * dpr)}px system-ui,sans-serif`; fsx.fillText(label, x + 8 * dpr, y + 20 * dpr); });
+  const g = geoInfo(); $('fsTxt').textContent = `${$('pRims').textContent}\n${$('geo').textContent}\n${$('pFps').textContent} · ${$('pMp').textContent}`;
+}
 
 /* ---------------------------------------------------------------- main loop */
 let frameNo = 0, lastT = 0, fpsAcc = [], busy = false, lastRes = {pose:null,hands:[],face:null}, lastDet = [{},{}], lastBytesT = performance.now();
 function tick(){
   setTimeout(tick, 4);       // timer, not rAF: keeps running when the tab is backgrounded or the screen is dim
-  if (!ready || busy || video.readyState < 2) { if (ready) drawOverlay(); return; }
+  if (!ready || busy || video.readyState < 2) { if (ready) drawOverlay(); if (fsOn) drawFS(); return; }
   const now = performance.now(); if (now - lastT < 1000/S.fps - 2) { return; }
   busy = true; const t0 = now; lastT = now;
   try {
-    if (S.refit > 0 && frameNo % S.refit === 0 && !calActive()) refitBoth(false);
     const CL = fitSphere(circPx(CAL.L)), CR = fitSphere(circPx(CAL.R));
     if (CL && CR){
       const bases = renderViews(CL, CR); const t1 = performance.now();
@@ -545,7 +709,7 @@ function tick(){
       $('pPts').textContent = `3D: ${n3} pts`; $('pLat').textContent = `${(performance.now()-t0).toFixed(0)} ms (track ${(performance.now()-t1).toFixed(0)})`;
       if (frameNo % 6 === 0) geoInfo();
     }
-    drawOverlay(); drawViews(lastDet, lastRes, S.viewSize); draw3d(lastRes);
+    drawOverlay(); drawViews(lastDet, lastRes, S.viewSize); draw3d(lastRes); if (fsOn) drawFS();
     fpsAcc.push(now); fpsAcc = fpsAcc.filter(t => now - t < 1000); $('pFps').textContent = `${fpsAcc.length} fps`;
     frameNo++;
   } catch(e){ log('frame error: ' + (e.message||e)); console.error(e); }
@@ -555,9 +719,11 @@ function tick(){
 /* ---------------------------------------------------------------- start */
 try { initGL(); } catch(e){ log('WebGL unavailable: ' + e.message); }
 connectWS(); connectCal(); ensureModels(); tick();
+const q0 = new URLSearchParams(location.search);
+if (!q0.get('video')) startRear();           // ask for the rear camera as soon as the page opens
 const q = new URLSearchParams(location.search);
 if (q.get('video')) useFile(q.get('video')).catch(e=>log('video: '+e.message));
-window.__mecap = {S, CAL, get cal(){ return {open:calOpen, active:calActive(), lock:lockCount, f:fSolved}; }, get res(){return lastRes}, get det(){return lastDet}, refitBoth, fitSphere, circPx};
+window.__mecap = {S, CAL, get cal(){ return {open:calOpen, active:calActive(), lock:lockCount, f:fSolved}; }, get res(){return lastRes}, get det(){return lastDet}, fitSphere, circPx};
 </script>
 </body>
 </html>

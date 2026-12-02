@@ -21,18 +21,31 @@ python receiver.py
 
 ## Automatic ball calibration (no clicking)
 
-`receiver.py` runs an OpenCV ball finder (`ballfind.py`). The page sends a small JPEG about 5 times a second; the receiver finds both mirror balls, tracks them frame to frame, and returns the circles. The header pill shows `rims: locked 0.57/0.42` (rim-fit scores), `held` (a bad frame was ignored), or `searching…`.
+The balls are found and tracked automatically, with **OpenCV**, on either side:
 
-- **Finding:** three independent cues (Hough circles, sharp-texture blobs, edge-circle votes) give candidate circles; each is refined by a radial edge search with RANSAC, and the best left/right pair wins. It needs no starting position.
-- **Tracking:** after the first lock it only re-fits around the previous circles (about 25 ms), searches again if the fit weakens, and ignores one-frame glitches.
-- **Focal length:** once locked, it is solved automatically from the *Camera→ball cm* value (default 19.5 cm). Change that number if your camera sits at a different distance, then press **Re-detect balls**.
-- **Override:** dragging a circle pauses auto-tracking for 8 seconds. Turn *Auto ball tracking* off for fully manual use. If the receiver is not running, the page falls back to its weaker in-browser rim fit.
+- **In the page** (default when no receiver is connected, so it also works from GitHub Pages): OpenCV.js (about 9 MB, loaded once from docs.opencv.org) runs in a background Web Worker, so video and tracking stay smooth.
+- **On the receiver** (`ballfind.py`, used automatically when `receiver.py` is connected): the same algorithm in Python/OpenCV. Pick with *Ball finder* = auto / browser / receiver.
 
-Checked on your recordings: 62/62 frames of the new video, 95/98 of the old two-ball video and all four current stills locked on the right balls. From a deliberately wrong starting calibration the page locked within 2 seconds and solved a 29.5 mm-equivalent focal length (19–21 cm ball distances, 9.2 cm spacing). Old single-ball photos (`IMG_3611`–`3617`) are not supported: it expects two balls side by side.
+How it works: Hough circles and sharp-texture blobs propose candidates; each is refined by a radial edge search with RANSAC; the best left/right pair wins. After the first lock it only re-fits around the previous circles (about 20 ms) and searches again, at most once a second, if the fit weakens. One-frame glitches are ignored. The header pill shows `rims: locked 0.57/0.42 · browser` (rim-fit scores), `held`, or `searching…`.
+
+- **Portrait or landscape:** both work. Circles are stored as fractions of the long side. In portrait the "left" ball is the top one.
+- **Focal length:** once locked it is solved from the *Camera→ball cm* value (default 19.5 cm). Change it if your camera sits elsewhere, then press **Re-detect balls**.
+- **Override:** dragging a circle pauses auto-tracking for 8 seconds. Turn *Auto ball tracking* off for fully manual use.
+
+Checked on your recordings: the browser version and the Python version both lock on all frames of the new video (landscape and rotated to portrait) and agree with each other and with the earlier independent fit; starting from a deliberately wrong calibration the page locks within about 2 seconds and solves a 29 mm-equivalent focal length (18–20 cm ball distances, 9.2 cm spacing). Not supported: single-ball photos; it needs two balls.
+
+## Full-screen calibration and camera start
+
+- **⛶ Full-screen calibration** (header or controls) shows only the camera with the detected circles (green once locked), a status line, and the two real unwrapped views in the bottom-right corner. Leave with the big **✕**, a double-tap anywhere, or Esc. You can still drag a circle there. iPhone Safari cannot hide its address bar for web pages, so this covers the page instead; "Add to Home Screen" gives a true full screen.
+- The page asks for the **rear camera** as soon as it opens. If the browser blocks that (or you declined), a **Tap to start the rear camera** button appears.
+
+## GitHub Pages / static hosting
+
+A static host cannot run the OSC bridge. The page still tracks and calibrates there, but to send OSC set **Bridge URL** to `wss://<laptop-ip>:8443/ws`, after opening `https://<laptop-ip>:8443` once on the phone and accepting its certificate.
 
 ## Setup on the page
 
-1. Press the camera button. Wait for `rims: locked`.
+1. Open the page and allow the rear camera. Wait for `rims: locked` (use full-screen calibration to check it).
 2. Aim the unwrapped view with *Pitch / Yaw / Field of view* until the **body** is centred and upright in both views (below the camera, so a negative pitch). Wide fields of view (over about 110°) stretch the picture and models fail; 80–100° works best.
 3. Tick **Body / Hands / Face**. Each model runs twice per frame (once per ball), so on a phone start with Body only and lower the target fps if latency grows. All settings are remembered on that device.
 
