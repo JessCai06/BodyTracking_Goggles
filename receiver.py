@@ -5,10 +5,12 @@ Browsers cannot send UDP, so this small program sits on your laptop and does two
   1. serves index.html (+ any files next to it) to your phone and to your laptop:
         http://localhost:8080          (laptop; camera works on localhost)
         https://<laptop-ip>:8443       (phone; phones only allow the camera over https)
-  2. accepts the page's WebSocket and forwards every OSC packet it receives, unchanged, as one UDP
+  2. runs the AUTOMATIC BALL CALIBRATION (OpenCV, see ballfind.py): the page streams small JPEG frames to /cal
+     and gets back the two ball circles, so nothing has to be clicked or dragged;
+  3. accepts the page's WebSocket and forwards every OSC packet it receives, unchanged, as one UDP
      datagram to the OSC target (default 127.0.0.1:9527, the TrackOSC / Processing default).
 
-    pip install aiohttp cryptography
+    pip install aiohttp cryptography opencv-python-headless numpy
     python receiver.py [--osc-host 127.0.0.1] [--osc-port 9527] [--http 8080] [--https 8443]
 
 The OSC target can also be changed from the page; the page sends it when it connects.
@@ -120,6 +122,33 @@ class Bridge:
         print("[ws] page disconnected")
         return ws
 
+    async def cal(self, request):
+        """Automatic ball finding: binary JPEG in -> JSON circles out. Text 'reset' clears the tracker."""
+        ws = web.WebSocketResponse(max_msg_size=4 * 1024 * 1024, heartbeat=15)
+        await ws.prepare(request)
+        try:
+            import cv2
+            import numpy as np
+            from ballfind import BallTracker
+        except ImportError as e:
+            await ws.send_json({"type": "cal", "ok": False, "state": "error",
+                                "error": f"{e}. Run: pip install opencv-python-headless numpy"})
+            await ws.close()
+            return ws
+        tracker = BallTracker()
+        loop = asyncio.get_running_loop()
+        print(f"[cal] auto-calibration connected from {request.remote}")
+        async for msg in ws:
+            if msg.type == WSMsgType.BINARY:
+                img = cv2.imdecode(np.frombuffer(msg.data, np.uint8), cv2.IMREAD_COLOR)
+                if img is None:
+                    continue
+                res = await loop.run_in_executor(None, tracker.update, img)
+                await ws.send_json({"type": "cal", **res})
+            elif msg.type == WSMsgType.TEXT and msg.data == "reset":
+                tracker.reset()
+        return ws
+
     async def report(self):
         while True:
             await asyncio.sleep(2)
@@ -144,6 +173,7 @@ async def main():
     bridge = Bridge(a.osc_host, a.osc_port)
     app = web.Application()
     app.router.add_get("/ws", bridge.ws)
+    app.router.add_get("/cal", bridge.cal)
 
     async def index(_):
         return web.FileResponse(HERE / "index.html", headers={"Cache-Control": "no-store"})

@@ -10,7 +10,7 @@ Two things:
 ## Run it
 
 ```powershell
-pip install aiohttp cryptography
+pip install -r requirements.txt
 python receiver.py
 ```
 
@@ -19,14 +19,24 @@ python receiver.py
 - **No headset handy:** `http://localhost:8080/?video=test_clip.mp4` loops a clip from your calibration video.
 - Page and models need internet (MediaPipe loads from jsDelivr / Google storage the first time).
 
-## First-time setup on the page
+## Automatic ball calibration (no clicking)
 
-1. Press the camera button. Drag the two circles onto the balls (drag inside to move, drag near the rim to resize), then **Auto-fit rims**. After that the rims are re-fitted every N frames automatically (knob *Re-fit rims every N*), which absorbs small wobble.
-2. Ball diameter is already 80 mm. Enter the measured camera-to-ball distance (cm) and press **Solve focal length from distance**. The readout shows each ball's distance, ball spacing and focal length. Defaults match your video (30 mm-equivalent, about 9 cm spacing).
-3. Aim the unwrapped view with *Pitch / Yaw / Field of view* until the **body** is centred and upright in both views (below the camera, so a negative pitch). Wide fields of view (over about 110°) stretch the picture and models fail; 80–100° works best.
-4. Tick **Body / Hands / Face**. Each model runs twice per frame (once per ball), so on a phone start with Body only and lower the target fps if latency grows. All settings are remembered on that device.
+`receiver.py` runs an OpenCV ball finder (`ballfind.py`). The page sends a small JPEG about 5 times a second; the receiver finds both mirror balls, tracks them frame to frame, and returns the circles. The header pill shows `rims: locked 0.57/0.42` (rim-fit scores), `held` (a bad frame was ignored), or `searching…`.
 
-Knobs: target fps (1–60), capture size, body/hands/face, body model (lite/full/heavy), detection and joint confidence, max ray gap and max distance (filters bad 3D points), view size and angle, ball diameter, focal length, rim re-fit rate and smoothing, OSC host/port, which view feeds the 2D messages.
+- **Finding:** three independent cues (Hough circles, sharp-texture blobs, edge-circle votes) give candidate circles; each is refined by a radial edge search with RANSAC, and the best left/right pair wins. It needs no starting position.
+- **Tracking:** after the first lock it only re-fits around the previous circles (about 25 ms), searches again if the fit weakens, and ignores one-frame glitches.
+- **Focal length:** once locked, it is solved automatically from the *Camera→ball cm* value (default 19.5 cm). Change that number if your camera sits at a different distance, then press **Re-detect balls**.
+- **Override:** dragging a circle pauses auto-tracking for 8 seconds. Turn *Auto ball tracking* off for fully manual use. If the receiver is not running, the page falls back to its weaker in-browser rim fit.
+
+Checked on your recordings: 62/62 frames of the new video, 95/98 of the old two-ball video and all four current stills locked on the right balls. From a deliberately wrong starting calibration the page locked within 2 seconds and solved a 29.5 mm-equivalent focal length (19–21 cm ball distances, 9.2 cm spacing). Old single-ball photos (`IMG_3611`–`3617`) are not supported: it expects two balls side by side.
+
+## Setup on the page
+
+1. Press the camera button. Wait for `rims: locked`.
+2. Aim the unwrapped view with *Pitch / Yaw / Field of view* until the **body** is centred and upright in both views (below the camera, so a negative pitch). Wide fields of view (over about 110°) stretch the picture and models fail; 80–100° works best.
+3. Tick **Body / Hands / Face**. Each model runs twice per frame (once per ball), so on a phone start with Body only and lower the target fps if latency grows. All settings are remembered on that device.
+
+Knobs: auto ball tracking (on/off, rate), auto focal length, target fps (1–60), capture size, body/hands/face, body model (lite/full/heavy), detection and joint confidence, max ray gap and max distance (filters bad 3D points), view size and angle, ball diameter, focal length, OSC host/port, which view feeds the 2D messages.
 
 ## OSC output (TrackOSC-compatible)
 
@@ -54,4 +64,4 @@ Tested here (Chromium, `test_clip.mp4`): page loads, rims auto-fit, unwrap, pose
 
 ## Files
 
-`index.html`, `receiver.py`, `test_clip.mp4` (test video), `calib_check.py` / `stereo_check.py` / `board_check.py` / `CALIBRATION_PLAN.md` (the calibration checks from earlier), `calibration_provisional.json`.
+`index.html`, `receiver.py`, `ballfind.py` (OpenCV ball finder), `requirements.txt`, `test_clip.mp4` (test video), `calib_check.py` / `stereo_check.py` / `board_check.py` / `CALIBRATION_PLAN.md` (the calibration checks from earlier), `calibration_provisional.json`.

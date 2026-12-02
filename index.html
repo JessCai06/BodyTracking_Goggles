@@ -42,12 +42,13 @@
   <span class="pill" id="pLat">- ms</span>
   <span class="pill" id="pWs">bridge: off</span>
   <span class="pill" id="pPts">3D: -</span>
+  <span class="pill" id="pRims">rims: -</span>
   <span class="pill" id="pMp">models: off</span>
 </header>
 <main>
   <div>
     <div class="card">
-      <h2>Camera (drag the circles onto the balls; drag the rim to resize)</h2>
+      <h2>Camera (balls are found automatically; drag a circle only to override for 8 s)</h2>
       <div id="vidwrap"><video id="vid" playsinline muted loop></video><canvas id="ov"></canvas></div>
     </div>
     <div class="card" style="margin-top:12px">
@@ -72,9 +73,9 @@
         <div class="hint">Phone: open the https address printed by receiver.py. Laptop: http://localhost:8080.</div>
       </fieldset>
       <div id="auto"></div>
-      <fieldset><legend>Calibration helpers</legend>
+      <fieldset><legend>Calibration (automatic)</legend>
         <div class="btns">
-          <button id="bFit">Auto-fit rims</button>
+          <button id="bFit">Re-detect balls</button>
           <button id="bSolve">Solve focal length from distance</button>
           <button id="bReset">Reset all</button>
         </div>
@@ -104,12 +105,15 @@ const SCHEMA = [
   {g:'Unwrapped view (what the models see)'},
   {k:'viewSize', l:'View size px', t:'range', min:256, max:1024, step:64, def:512},
   {k:'yaw', l:'Yaw °', t:'range', min:-180, max:180, step:1, def:0},
-  {k:'pitch', l:'Pitch ° (− = down)', t:'range', min:-90, max:90, step:1, def:-35},
-  {k:'fov', l:'Field of view °', t:'range', min:40, max:150, step:1, def:110},
+  {k:'pitch', l:'Pitch ° (− = down)', t:'range', min:-90, max:90, step:1, def:-30},
+  {k:'fov', l:'Field of view °', t:'range', min:40, max:150, step:1, def:90},
   {g:'Calibration'},
   {k:'ballMm', l:'Ball diameter mm', t:'num', def:80},
   {k:'f35', l:'Focal len (35mm eq)', t:'range', min:15, max:60, step:0.5, def:30},
-  {k:'refit', l:'Re-fit rims every N', t:'range', min:0, max:30, step:1, def:3},
+  {k:'autoCal', l:'Auto ball tracking', t:'check', def:true},
+  {k:'autoRate', l:'Auto rate Hz', t:'range', min:1, max:10, step:1, def:5},
+  {k:'autoF', l:'Auto focal length', t:'check', def:true},
+  {k:'refit', l:'Fallback refit every N', t:'range', min:0, max:30, step:1, def:3},
   {k:'smooth', l:'Rim smoothing', t:'range', min:0.05, max:1, step:0.05, def:0.3},
   {g:'OSC out (standard OSC over UDP, via receiver.py)'},
   {k:'oscHost', l:'Host', t:'text', def:'127.0.0.1'},
@@ -418,7 +422,7 @@ async function useStream(constraints){
   try { wake = await navigator.wakeLock?.request('screen'); } catch(e){}
 }
 function stop(){ ready = false; if (stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; } video.srcObject = null; }
-function onVideoReady(){ VW = video.videoWidth; VH = video.videoHeight; ov.width = VW; ov.height = VH; ready = true; geoInfo(); }
+function onVideoReady(){ VW = video.videoWidth; VH = video.videoHeight; ov.width = VW; ov.height = VH; ready = true; lockCount = 0; fSolved = false; try { if (calOpen) calWs.send('reset'); } catch(e){} geoInfo(); }
 async function useFile(url){ stop(); video.src = url; video.loop = true; await video.play(); onVideoReady(); log(`file ${VW}x${VH}`); }
 $('bRear').onclick = () => useStream({facingMode:{ideal:'environment'}}).catch(e=>log('camera: '+e.message));
 $('bFront').onclick = () => useStream({facingMode:{ideal:'user'}}).catch(e=>log('camera: '+e.message));
@@ -437,7 +441,7 @@ ov.addEventListener('pointerdown', e => { const p = evPt(e); let best=null;
   if (best){ drag={...best, off:null}; ov.setPointerCapture(e.pointerId); const c=circPx(CAL[best.k]); drag.off=[p.x-c.cx,p.y-c.cy]; } });
 ov.addEventListener('pointermove', e => { if(!drag) return; const p=evPt(e), c=CAL[drag.k];
   if (drag.mode==='move'){ c.cx=(p.x-drag.off[0])/VW; c.cy=(p.y-drag.off[1])/VW; } else c.r=Math.hypot(p.x-c.cx*VW,p.y-c.cy*VW)/VW; });
-ov.addEventListener('pointerup', () => { if (drag){ drag=null; save(); geoInfo(); } });
+ov.addEventListener('pointerup', () => { if (drag){ drag=null; manualUntil = performance.now() + 8000; setRims('manual (8 s)'); save(); geoInfo(); } });
 function drawOverlay(){
   octx.clearRect(0,0,VW,VH); octx.lineWidth = Math.max(2, VW/500);
   for (const [k,col] of [['L','#5cc8ff'],['R','#ffb85c']]){ const c=circPx(CAL[k]); octx.strokeStyle=col; octx.beginPath(); octx.arc(c.cx,c.cy,c.r,0,7); octx.stroke();
@@ -477,12 +481,51 @@ function geoInfo(){
   $('geo').textContent = `left ball ${len(CL).toFixed(1)} cm, right ${len(CR).toFixed(1)} cm from lens · spacing ${len(sub(CR,CL)).toFixed(1)} cm · f=${focalPx().toFixed(0)} px`;
   return [CL, CR];
 }
-$('bFit').onclick = () => { if(!ready) return; const ok = refitBoth(true); log(ok ? 'rims fitted' : 'rim fit failed: put the circles roughly on the balls first'); geoInfo(); };
-$('bSolve').onclick = () => { const d = parseFloat($('solveD').value); if(!ready||!d) return; let lo=15, hi=60;
+$('bFit').onclick = () => { if(!ready) return; manualUntil = 0;
+  if (calActive()) { calWs.send('reset'); lockCount = 0; fSolved = false; log('searching for the balls…'); return; }
+  const ok = refitBoth(true); log(ok ? 'rims fitted (browser fallback)' : 'rim fit failed: start receiver.py for automatic detection'); geoInfo(); };
+function solveF(d){ let lo=15, hi=60;
   for (let i=0;i<40;i++){ const mid=(lo+hi)/2; S.f35=mid; const g=[fitSphere(circPx(CAL.L)), fitSphere(circPx(CAL.R))]; const mean=g[0]&&g[1]?(len(g[0])+len(g[1]))/2:1e9; if(mean<d) lo=mid; else hi=mid; }
-  setSetting('f35', Math.round((lo+hi)/2*10)/10); log(`focal length solved: ${S.f35} mm eq for ${d} cm`); geoInfo(); };
+  setSetting('f35', Math.round((lo+hi)/2*10)/10); log(`focal length solved: ${S.f35} mm eq for ${d} cm`); geoInfo(); }
+$('bSolve').onclick = () => { const d = parseFloat($('solveD').value); if(ready && d) solveF(d); };
 $('bReset').onclick = () => { localStorage.removeItem(STORE); location.reload(); };
-function onSetting(k){ if (['body','hands','face','poseModel','minConf'].includes(k)) ensureModels(); if (k==='oscHost'||k==='oscPort') pushOscTarget(); if (k==='wsUrl') connectWS(); if (['f35','ballMm'].includes(k)) geoInfo(); }
+function onSetting(k){ if (['body','hands','face','poseModel','minConf'].includes(k)) ensureModels(); if (k==='oscHost'||k==='oscPort') pushOscTarget(); if (k==='wsUrl') { connectWS(); connectCal(); } if (k==='autoCal') { lockCount = 0; setRims(S.autoCal ? 'waiting…' : 'manual'); if (S.autoCal && calOpen) calWs.send('reset'); } if (['f35','ballMm'].includes(k)) geoInfo(); }
+
+/* ---------------------------------------------------------------- automatic ball calibration (OpenCV on the receiver) */
+let calWs = null, calOpen = false, calLast = 0, calSent = 0, calBusy = false, manualUntil = 0, lockCount = 0, fSolved = false;
+const calCanvas = document.createElement('canvas');
+const calActive = () => S.autoCal && calOpen && performance.now() - calLast < 3000;
+function setRims(t, cls=''){ const e = $('pRims'); e.textContent = 'rims: ' + t; e.className = 'pill ' + cls; }
+function connectCal(){
+  try { if (calWs) { calWs.onclose = null; calWs.close(); } } catch(e){}
+  try { calWs = new WebSocket(S.wsUrl.replace(/\/ws$/, '/cal')); } catch(e){ return; }
+  calWs.onopen = () => { calOpen = true; calBusy = false; };
+  calWs.onclose = () => { calOpen = false; setRims(S.autoCal ? 'auto off (no receiver)' : 'manual', 'bad'); setTimeout(connectCal, 2000); };
+  calWs.onerror = () => {};
+  calWs.onmessage = e => { calBusy = false; let m; try { m = JSON.parse(e.data); } catch(_) { return; } if (m.type === 'cal') applyCal(m); };
+}
+function applyCal(m){
+  if (m.error) { setRims('error', 'bad'); log(m.error); return; }
+  calLast = performance.now();
+  if (performance.now() < manualUntil) return;
+  if (!m.L || !m.R) { setRims(m.state === 'searching' ? 'searching…' : 'lost', 'bad'); lockCount = 0; return; }
+  const a = m.state === 'locked' ? 0.6 : 0;
+  for (const k of ['L','R']) for (const f of ['cx','cy','r']) CAL[k][f] = a ? CAL[k][f] + (m[k][f] - CAL[k][f]) * a : CAL[k][f];
+  if (m.state === 'locked') { lockCount++; setRims(`locked ${m.L.score.toFixed(2)}/${m.R.score.toFixed(2)}`, 'ok'); if (lockCount === 1) for (const k of ['L','R']) CAL[k] = {cx:m[k].cx, cy:m[k].cy, r:m[k].r}; }
+  else setRims('held', ''); 
+  if (lockCount >= 3 && S.autoF && !fSolved) { fSolved = true; const d = parseFloat($('solveD').value); if (d) solveF(d); }
+  if (lockCount % 10 === 0) save();
+}
+function calTick(){
+  if (!S.autoCal || !calOpen || !ready || video.readyState < 2) return;
+  const now = performance.now(); if (calBusy && now - calSent > 3000) calBusy = false;
+  if (calBusy || now < manualUntil || now - calSent < 1000 / S.autoRate) return;
+  calCanvas.width = 960; calCanvas.height = Math.round(960 * VH / VW); calCanvas.getContext('2d').drawImage(video, 0, 0, calCanvas.width, calCanvas.height);
+  calBusy = true; calSent = now;
+  calCanvas.toBlob(b => { if (b && calOpen) b.arrayBuffer().then(buf => calWs.send(buf)); else calBusy = false; }, 'image/jpeg', 0.8);
+}
+setInterval(calTick, 50);
+setRims(S.autoCal ? 'waiting for receiver' : 'manual');
 
 /* ---------------------------------------------------------------- main loop */
 let frameNo = 0, lastT = 0, fpsAcc = [], busy = false, lastRes = {pose:null,hands:[],face:null}, lastDet = [{},{}], lastBytesT = performance.now();
@@ -492,7 +535,7 @@ function tick(){
   const now = performance.now(); if (now - lastT < 1000/S.fps - 2) { return; }
   busy = true; const t0 = now; lastT = now;
   try {
-    if (S.refit > 0 && frameNo % S.refit === 0) refitBoth(false);
+    if (S.refit > 0 && frameNo % S.refit === 0 && !calActive()) refitBoth(false);
     const CL = fitSphere(circPx(CAL.L)), CR = fitSphere(circPx(CAL.R));
     if (CL && CR){
       const bases = renderViews(CL, CR); const t1 = performance.now();
@@ -511,10 +554,10 @@ function tick(){
 
 /* ---------------------------------------------------------------- start */
 try { initGL(); } catch(e){ log('WebGL unavailable: ' + e.message); }
-connectWS(); ensureModels(); tick();
+connectWS(); connectCal(); ensureModels(); tick();
 const q = new URLSearchParams(location.search);
 if (q.get('video')) useFile(q.get('video')).catch(e=>log('video: '+e.message));
-window.__mecap = {S, CAL, get res(){return lastRes}, get det(){return lastDet}, refitBoth, fitSphere, circPx};
+window.__mecap = {S, CAL, get cal(){ return {open:calOpen, active:calActive(), lock:lockCount, f:fSolved}; }, get res(){return lastRes}, get det(){return lastDet}, refitBoth, fitSphere, circPx};
 </script>
 </body>
 </html>
