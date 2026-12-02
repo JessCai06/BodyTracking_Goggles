@@ -1,0 +1,67 @@
+{
+ "ball_diameter_cm": 8.0,
+ "video": "IMG_3694.mov (3840x2160, HLG)",
+ "note": "PROVISIONAL: focal length inferred from the measured 19-20 cm camera-to-ball distance, not independently measured",
+ "by_f35": {
+  "28": {
+   "f_px": 3106,
+   "L": {
+    "centre_cm_xyz": [
+     -3.62,
+     -2.51,
+     17.4
+    ],
+    "dist_cm": 17.9
+   },
+   "R": {
+    "centre_cm_xyz": [
+     5.3,
+     -2.76,
+     18.73
+    ],
+    "dist_cm": 19.7
+   },
+   "baseline_cm": 9.0
+  },
+  "30": {
+   "f_px": 3328,
+   "L": {
+    "centre_cm_xyz": [
+     -3.63,
+     -2.51,
+     18.54
+    ],
+    "dist_cm": 19.1
+   },
+   "R": {
+    "centre_cm_xyz": [
+     5.3,
+     -2.76,
+     19.96
+    ],
+    "dist_cm": 20.8
+   },
+   "baseline_cm": 9.0
+  },
+  "32": {
+   "f_px": 3550,
+   "L": {
+    "centre_cm_xyz": [
+     -3.63,
+     -2.52,
+     19.69
+    ],
+    "dist_cm": 20.2
+   },
+   "R": {
+    "centre_cm_xyz": [
+     5.3,
+     -2.76,
+     21.19
+    ],
+    "dist_cm": 22.0
+   },
+   "baseline_cm": 9.1
+  }
+ }
+}
