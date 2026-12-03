@@ -122,6 +122,10 @@ const SCHEMA = [
   {k:'maxDist', l:'Max distance cm', t:'range', min:50, max:1000, step:10, def:250},
   {g:'Unwrapped view (what the models see)'},
   {k:'viewSize', l:'View size px', t:'range', min:256, max:1024, step:64, def:512},
+  {k:'maskOn', l:'Mask headset', t:'check', def:true},
+  {k:'maskScale', l:'Mask size', t:'range', min:0.4, max:1.6, step:0.05, def:1.0},
+  {k:'maskDx', l:'Mask shift ← → °', t:'range', min:-40, max:40, step:1, def:0},
+  {k:'maskDy', l:'Mask shift ↑ ↓ °', t:'range', min:-30, max:30, step:1, def:0},
   {k:'yaw', l:'Yaw °', t:'range', min:-180, max:180, step:1, def:0},
   {k:'pitch', l:'Pitch ° (− = down)', t:'range', min:-90, max:90, step:1, def:-45},
   {k:'fov', l:'Field of view °', t:'range', min:40, max:150, step:1, def:90},
@@ -202,6 +206,10 @@ function fitSphere(c){
   const m = solve3(A,b); if(!m) return null; const nm=len(m), cosA=1/nm; if(!(cosA>0 && cosA<1)) return null;
   return mul(m, 1/nm * R/Math.sqrt(1-cosA*cosA));
 }
+function sphereFrame(C){ const fwd = mul(nrm(C),-1); let up=[0,-1,0]; up = nrm(sub(up, mul(fwd, dot(up,fwd)))); return {fwd, up, right: cross(fwd, up)}; }
+// Headset (phone + cardboard) as an ellipse in the sphere's own longitude/latitude, measured on this rig: [lon0, lat0, half-width, half-height] in degrees
+const MASK_BASE = [[-2.5, 1.0, 38, 24], [-24, 1.5, 38, 25]];
+function maskParams(i){ const m = MASK_BASE[i], k = S.maskScale; return [rad(m[0] + S.maskDx), rad(m[1] + S.maskDy), rad(m[2]*k), rad(m[3]*k)]; }
 function viewBasis(C, yawDeg, pitchDeg){
   const fwd = mul(nrm(C),-1); let up=[0,-1,0]; up = nrm(sub(up, mul(fwd, dot(up,fwd)))); const right = cross(fwd, up);
   const y=rad(yawDeg), p=rad(pitchDeg);
@@ -225,11 +233,15 @@ function triangulate(r1, r2){
 const gl = document.createElement('canvas').getContext('webgl', {preserveDrawingBuffer:false, antialias:false});
 const VS = `attribute vec2 a; varying vec2 vUv; void main(){ vUv=a*.5+.5; gl_Position=vec4(a,0.,1.); }`;
 const FS = `precision highp float; varying vec2 vUv; uniform sampler2D uTex; uniform vec2 uRes, uC0; uniform float uF, uR, uHalf;
- uniform vec3 uC, uLook, uRight, uUp;
+uniform vec3 uC, uLook, uRight, uUp, uSFwd, uSUp, uSRight; uniform vec4 uMask; uniform float uMaskOn;
  void main(){ vec2 t=(vUv*2.-1.)*uHalf; vec3 v=normalize(uLook+t.x*uRight+t.y*uUp);
   vec3 cn=normalize(uC), d=cn, p=uC, n=vec3(0.);
   for(int i=0;i<12;i++){ n=normalize(v-d); p=uC+uR*n; d=normalize(p); }
   if (dot(v,cn)>0.9902 || dot(n,d)>=0.0 || p.z<=0.) { gl_FragColor=vec4(0.,0.,0.,1.); return; }
+  if (uMaskOn>0.5) {                       // paint over the headset (phone + cardboard), which never moves in the sphere's frame
+    float lon=atan(dot(v,uSRight),dot(v,uSFwd)), lat=asin(clamp(dot(v,uSUp),-1.,1.));
+    float dl=mod(lon-uMask.x+3.14159265,6.2831853)-3.14159265, dt=lat-uMask.y;
+    if ((dl/uMask.z)*(dl/uMask.z)+(dt/uMask.w)*(dt/uMask.w)<=1.0) { gl_FragColor=vec4(.5,.5,.5,1.); return; } }
   vec2 px=vec2(uF*p.x/p.z+uC0.x, uF*p.y/p.z+uC0.y); gl_FragColor=vec4(texture2D(uTex,px/uRes).rgb,1.); }`;
 let prog, tex, uni = {};
 function initGL(){
@@ -237,7 +249,7 @@ function initGL(){
   prog=gl.createProgram(); gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS)); gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS)); gl.linkProgram(prog); gl.useProgram(prog);
   const buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
   const loc=gl.getAttribLocation(prog,'a'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
-  for (const n of ['uTex','uRes','uC0','uF','uR','uHalf','uC','uLook','uRight','uUp']) uni[n]=gl.getUniformLocation(prog,n);
+  for (const n of ['uTex','uRes','uC0','uF','uR','uHalf','uC','uLook','uRight','uUp','uSFwd','uSUp','uSRight','uMask','uMaskOn']) uni[n]=gl.getUniformLocation(prog,n);
   tex=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,tex);
   for (const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,k,v);
 }
@@ -249,6 +261,8 @@ function renderViews(CL, CR){
   const out = [];
   [[CL,0],[CR,1]].forEach(([C,i]) => {
     const b = viewBasis(C, S.yaw, S.pitch); out.push(b);
+    const sf = sphereFrame(C); gl.uniform3fv(uni.uSFwd, sf.fwd); gl.uniform3fv(uni.uSUp, sf.up); gl.uniform3fv(uni.uSRight, sf.right);
+    gl.uniform1f(uni.uMaskOn, S.maskOn ? 1 : 0); gl.uniform4fv(uni.uMask, maskParams(i));
     gl.viewport(i*s,0,s,s); gl.uniform3fv(uni.uC,C); gl.uniform3fv(uni.uLook,b.look); gl.uniform3fv(uni.uRight,b.vR); gl.uniform3fv(uni.uUp,b.vU);
     gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
   });
@@ -345,16 +359,18 @@ function bfWorkerSource(){
     reset(){ this.prev = null; this.hist = []; this.rejects = 0; this.lost = 0; this.lastSearch = -1e9; },
     async update(){
       const L = Math.max(bfW, bfH); let r = null;
-      if (this.prev){ r = {ok:true}; for (const k of ['L','R']){ const p = this.prev[k], f = refine({cx:p.cx*L, cy:p.cy*L, r:p.r*L}, .10);
-          if (!f || f.score < .25 || Math.abs(f.r/(p.r*L)-1) > .08 || Math.hypot(f.cx-p.cx*L, f.cy-p.cy*L) > .12*f.r){ r = null; break; } r[k] = pack(f); }
+      if (this.prev){ r = {ok:true}; for (const k of ['L','R']){ const p = this.prev[k], c0 = {cx:p.cx*L, cy:p.cy*L, r:p.r*L};
+          const bad = f => !f || f.score < .25 || Math.abs(f.r/c0.r-1) > .15 || Math.hypot(f.cx-c0.cx, f.cy-c0.cy) > .45*f.r;
+          let f = refine(c0, .10); if (bad(f)) f = refine(c0, .30);          // fast motion: look further out before giving up
+          if (bad(f)){ r = null; break; } r[k] = pack(f); }
         if (r && !pairOk({cx:r.L.cx,cy:r.L.cy,r:r.L.r},{cx:r.R.cx,cy:r.R.cy,r:r.R.r})) r = null; }
       if (!r){                                                       // lost: search again, but not more often than once a second
-        const now = Date.now(); if (now - this.lastSearch < 1000) return this.prev && this.lost <= 10 ? {ok:false, state:'held', L:this.prev.L, R:this.prev.R} : {ok:false, state:'searching'};
+        const now = Date.now(); if (now - this.lastSearch < 250) return this.prev && this.lost <= 2 ? {ok:false, state:'held', L:this.prev.L, R:this.prev.R} : {ok:false, state:'searching'};
         this.lastSearch = now; r = await find();
-        if (!r.ok){ this.lost++; return r.state === 'error' ? r : (this.prev && this.lost <= 10 ? {ok:false, state:'held', L:this.prev.L, R:this.prev.R} : {ok:false, state:'searching'}); } }
+        if (!r.ok){ this.lost++; return r.state === 'error' ? r : (this.prev && this.lost <= 2 ? {ok:false, state:'held', L:this.prev.L, R:this.prev.R} : {ok:false, state:'searching'}); } }
       this.lost = 0;
       if (this.hist.length >= 5 && this.rejects < 5){ const h = this.hist.slice(-8), med = k => h.map(x => x[k].r).sort((a,b)=>a-b)[h.length>>1];
-        if (Math.max(Math.abs(r.L.r/med('L')-1), Math.abs(r.R.r/med('R')-1)) > .10){ this.rejects++; return {ok:true, state:'held', L:this.prev.L, R:this.prev.R}; } }
+        if (Math.max(Math.abs(r.L.r/med('L')-1), Math.abs(r.R.r/med('R')-1)) > .15){ this.rejects++; return {ok:true, state:'held', L:this.prev.L, R:this.prev.R}; } }
       this.rejects = 0; this.prev = {L:r.L, R:r.R}; this.hist.push(this.prev); if (this.hist.length > 12) this.hist.shift();
       return {ok:true, state:'locked', L:r.L, R:r.R};
     }};
@@ -564,10 +580,14 @@ function dragEnd(){ if (!drag) return false; drag = null; manualUntil = performa
 ov.addEventListener('pointerdown', e => { if (dragBegin(evPt(e))) ov.setPointerCapture(e.pointerId); });
 ov.addEventListener('pointermove', e => dragMove(evPt(e)));
 ov.addEventListener('pointerup', dragEnd);
+const calShow = () => everLocked || performance.now() < manualUntil;     // never draw stale (saved) circles before the first lock
 function drawOverlay(){
   octx.clearRect(0,0,VW,VH); octx.lineWidth = Math.max(2, VW/500);
+  if (!calShow()) { octx.fillStyle = '#fff'; octx.font = `${Math.max(18,VW/40)}px sans-serif`; octx.fillText('Looking for the two balls…', VW*0.05, VH*0.1); return; }
+  octx.setLineDash(calLocked ? [] : [VW/60, VW/90]);
   for (const [k,col] of [['L','#5cc8ff'],['R','#ffb85c']]){ const c=circPx(CAL[k]); octx.strokeStyle=col; octx.beginPath(); octx.arc(c.cx,c.cy,c.r,0,7); octx.stroke();
     octx.beginPath(); octx.moveTo(c.cx-12,c.cy); octx.lineTo(c.cx+12,c.cy); octx.moveTo(c.cx,c.cy-12); octx.lineTo(c.cx,c.cy+12); octx.stroke(); octx.fillStyle=col; octx.font=`${Math.max(14,VW/70)}px sans-serif`; octx.fillText(k==='L'?'left':'right',c.cx-c.r*.9,c.cy-c.r*.9+20); }
+  octx.setLineDash([]);
 }
 function drawViews(det, res, size){
   for (const [i,ctx] of [[0,cL],[1,cR]]){
@@ -612,11 +632,11 @@ $('bReset').onclick = () => { localStorage.removeItem(STORE); location.reload();
 function onSetting(k){ if (['body','hands','face','poseModel','minConf'].includes(k)) ensureModels(); if (k==='oscHost'||k==='oscPort') pushOscTarget(); if (k==='wsUrl') { connectWS(); connectCal(); } if (k==='autoCal' || k==='calEngine') { resetCal(); setRims(S.autoCal ? 'starting…' : 'manual'); } if (['f35','ballMm'].includes(k)) geoInfo(); }
 
 /* ---------------------------------------------------------------- automatic ball calibration (browser OpenCV.js, or OpenCV on the receiver) */
-let calWs = null, calOpen = false, calLast = 0, calSent = 0, calBusy = false, bfBusy = false, bfLast = 0, manualUntil = 0, lockCount = 0, fSolved = false, calLocked = false;
+let everLocked = false, calWs = null, calOpen = false, calLast = 0, calSent = 0, calBusy = false, bfBusy = false, bfLast = 0, manualUntil = 0, lockCount = 0, fSolved = false, calLocked = false;
 const calCanvas = document.createElement('canvas');
 const calActive = () => S.autoCal && performance.now() - calLast < 3000;
 function setRims(t, cls=''){ const e = $('pRims'); e.textContent = 'rims: ' + t; e.className = 'pill ' + cls; }
-function resetCal(){ bfTracker.reset(); try { if (calOpen) calWs.send('reset'); } catch(e){} lockCount = 0; fSolved = false; manualUntil = 0; calLocked = false; }
+function resetCal(){ bfTracker.reset(); try { if (calOpen) calWs.send('reset'); } catch(e){} lockCount = 0; fSolved = false; manualUntil = 0; calLocked = false; everLocked = false; }
 function connectCal(){
   try { if (calWs) { calWs.onclose = null; calWs.close(); } } catch(e){}
   calOpen = false; if (!S.wsUrl) return;
@@ -633,7 +653,7 @@ function applyCal(m, engine){
   calLocked = false;
   if (!m.L || !m.R) { setRims(m.state === 'error' ? 'error (no OpenCV)' : 'searching…', 'bad'); lockCount = 0; return; }
   if (m.state === 'locked') {
-    const first = lockCount === 0; lockCount++; calLocked = true;
+    const first = lockCount === 0; lockCount++; calLocked = true; everLocked = true;
     for (const k of ['L','R']) for (const f of ['cx','cy','r']) CAL[k][f] = first ? m[k][f] : CAL[k][f] + (m[k][f] - CAL[k][f]) * 0.6;
     setRims(`locked ${m.L.score.toFixed(2)}/${m.R.score.toFixed(2)} · ${engine}`, 'ok');
   } else setRims(`held · ${engine}`, '');
@@ -677,12 +697,15 @@ function drawFS(){
   fsx.fillStyle = '#000'; fsx.fillRect(0, 0, cw, ch); if (!ready) return;
   const sc = Math.min(cw / VW, ch / VH), ox = (cw - VW * sc) / 2, oy = (ch - VH * sc) / 2; fsT = {sc, ox, oy};
   try { fsx.drawImage(video, ox, oy, VW * sc, VH * sc); } catch(e){}
-  const col = calLocked ? ['#5cf0a8', '#5cf0a8'] : ['#5cc8ff', '#ffb85c'];
+  const col = calLocked ? ['#5cf0a8', '#5cf0a8'] : ['#ffb85c', '#ffb85c'];
   fsx.lineWidth = Math.max(3, 3 * dpr); fsx.font = `600 ${Math.round(18 * dpr)}px system-ui,sans-serif`;
-  ['L', 'R'].forEach((k, i) => { const c = circPx(CAL[k]), x = ox + c.cx * sc, y = oy + c.cy * sc, r = c.r * sc;
+  if (!calShow()) { fsx.fillStyle = '#fff'; fsx.font = `600 ${Math.round(24 * dpr)}px system-ui,sans-serif`; fsx.textAlign = 'center'; fsx.fillText('Looking for the two balls…', cw / 2, ch * 0.45); fsx.textAlign = 'left'; }
+  fsx.setLineDash(calLocked ? [] : [16 * dpr, 10 * dpr]);
+  (calShow() ? ['L', 'R'] : []).forEach((k, i) => { const c = circPx(CAL[k]), x = ox + c.cx * sc, y = oy + c.cy * sc, r = c.r * sc;
     fsx.strokeStyle = col[i]; fsx.beginPath(); fsx.arc(x, y, r, 0, 7); fsx.stroke();
     fsx.beginPath(); fsx.moveTo(x - 14 * dpr, y); fsx.lineTo(x + 14 * dpr, y); fsx.moveTo(x, y - 14 * dpr); fsx.lineTo(x, y + 14 * dpr); fsx.stroke();
     fsx.fillStyle = '#fff'; fsx.shadowColor = '#000'; fsx.shadowBlur = 6; fsx.fillText(k === 'L' ? 'left ball' : 'right ball', x - r * .6, y - r - 8 * dpr); fsx.shadowBlur = 0; });
+  fsx.setLineDash([]);
   // the real unwrapped views, bottom-right corner
   const size = Math.round(Math.min(cw, ch) * (cw > ch ? 0.34 : 0.26)), m = Math.round(10 * dpr), stack = 2 * size + 3 * m > cw;
   [[vL, 'left view'], [vR, 'right view']].forEach(([cv_, label], i) => {

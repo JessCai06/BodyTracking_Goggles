@@ -34,6 +34,14 @@ How it works: Hough circles and sharp-texture blobs propose candidates; each is 
 
 Checked on your recordings: the browser version and the Python version both lock on all frames of the new video (landscape and rotated to portrait) and agree with each other and with the earlier independent fit; starting from a deliberately wrong calibration the page locks within about 2 seconds and solves a 29 mm-equivalent focal length (18–20 cm ball distances, 9.2 cm spacing). Not supported: single-ball photos; it needs two balls.
 
+## Headset mask
+
+The phone and cardboard sit in a fixed spot in each ball's view and tend to pull the body model onto them. **Mask headset** (on by default) paints that spot gray before the models see it. The ellipses were measured on your rig (left ball centred at longitude −2.5°, right at −24°, about 38° × 24° each); *Mask size* and the two *Mask shift* sliders adjust them, and the gray patch is visible in the unwrapped views so you can line it up. If you rebuild the rig, re-align it or turn it off. On your footage it roughly doubled the number of joints whose two views agree in an offline test, but in a short in-page test it made no clear difference, so judge it on your own recordings.
+
+## Tracking the balls through fast motion
+
+The ball tracker now follows balls that move quickly in the frame, starts re-searching immediately when it loses them, drops stale circles after about half a second, and never draws saved circles before the first lock. In a simulated shaking test (footage panned and moved at up to about 1000 px/s) it stayed locked 92–97% of the time, against 9–76% for the previous version. While not locked, circles are dashed amber (or hidden before the first lock, with a "Looking for the two balls…" message).
+
 ## Full-screen calibration and camera start
 
 - **⛶ Full-screen calibration** (header or controls) shows only the camera with the detected circles (green once locked), a status line, and the two real unwrapped views in the bottom-right corner. Leave with the big **✕**, a double-tap anywhere, or Esc. You can still drag a circle there. iPhone Safari cannot hide its address bar for web pages, so this covers the page instead; "Add to Home Screen" gives a true full screen.
