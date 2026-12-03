@@ -46,7 +46,7 @@
 </head>
 <body>
 <header>
-  <h1>MeCap mirror-ball tracker</h1>
+  <h1>MeCap mirror-ball tracker <small style="font-weight:400;opacity:.6">build 12-02c</small></h1>
   <span class="pill" id="pFps">- fps</span>
   <span class="pill" id="pLat">- ms</span>
   <span class="pill" id="pWs">bridge: off</span>
@@ -630,7 +630,7 @@ function draw3d(res){
 /* ---------------------------------------------------------------- geometry readout + buttons */
 function geoInfo(){
   const CL = fitSphere(circPx(CAL.L)), CR = fitSphere(circPx(CAL.R)); if(!CL||!CR){ $('geo').textContent = 'rim circles do not describe spheres'; return null; }
-  $('geo').textContent = `left ball ${len(CL).toFixed(1)} cm, right ${len(CR).toFixed(1)} cm from lens · spacing ${len(sub(CR,CL)).toFixed(1)} cm · f=${focalPx().toFixed(0)} px`;
+  $('geo').textContent = `left ball ${len(CL).toFixed(1)} cm, right ${len(CR).toFixed(1)} cm from lens · spacing ${len(sub(CR,CL)).toFixed(1)} cm · f=${focalPx().toFixed(0)} px (${(+S.f35).toFixed(1)} mm) · head ${S.rigUp==='auto'?'auto':S.rigUp} · b12-02c`;
   return [CL, CR];
 }
 $('bFit').onclick = () => { if (!ready) return; resetCal(); setRims('searching…', 'bad'); log('searching for the balls…'); };
@@ -667,7 +667,7 @@ function applyCal(m, engine){
     for (const k of ['L','R']) for (const f of ['cx','cy','r']) CAL[k][f] = first ? m[k][f] : CAL[k][f] + (m[k][f] - CAL[k][f]) * 0.6;
     setRims(`locked ${m.L.score.toFixed(2)}/${m.R.score.toFixed(2)} · ${engine}`, 'ok');
   } else setRims(`held · ${engine}`, '');
-  if (lockCount >= 3 && S.autoF && m.state === 'locked' && (!fSolved || lockCount % 15 === 0)) { const d = parseFloat($('solveD').value); if (d) { solveF(d, fSolved ? 0.3 : 1); fSolved = true; } }   // keeps re-solving (smoothed) so one bad first lock cannot leave the focal length wrong
+  if (lockCount >= 3 && S.autoF && m.state === 'locked' && (!fSolved || lockCount % 6 === 0)) { const d = parseFloat($('solveD').value); if (d) { solveF(d, fSolved ? 0.5 : 1); fSolved = true; } }   // keeps re-solving (smoothed) so one bad first lock cannot leave the focal length wrong
   if (lockCount % 10 === 0) save();
 }
 function calTick(){
