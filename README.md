@@ -29,7 +29,8 @@ The balls are found and tracked automatically, with **OpenCV**, on either side:
 How it works: Hough circles and sharp-texture blobs propose candidates; each is refined by a radial edge search with RANSAC; the best left/right pair wins. After the first lock it only re-fits around the previous circles (about 20 ms) and searches again, at most once a second, if the fit weakens. One-frame glitches are ignored. The header pill shows `rims: locked 0.57/0.42 · browser` (rim-fit scores), `held`, or `searching…`.
 
 - **Portrait or landscape:** both work. Circles are stored as fractions of the long side. In portrait the "left" ball is the top one.
-- **Focal length:** once locked it is solved from the *Camera→ball cm* value (default 14 cm). Change it if your camera sits elsewhere, then press **Re-detect balls**.
+- **Focal length:** once locked it is solved from the *Camera→ball cm* value (default 14 cm). Change it if your camera sits elsewhere, then press **Re-detect balls**. The focal length keeps being re-solved (smoothed) while the balls are locked, so one bad first lock can't leave it wrong.
+- **Portrait phone:** when the balls are stacked vertically the unwrap treats image-*right* as the wearer's up (left/top ball = wearer's left). If your views come out sideways or upside-down, set **Head direction in image** to the other value. Output OSC axes follow the same setting.
 - **Override:** dragging a circle pauses auto-tracking for 8 seconds. Turn *Auto ball tracking* off for fully manual use.
 
 Checked on your recordings: the browser version and the Python version both lock on all frames of the new video (landscape and rotated to portrait) and agree with each other and with the earlier independent fit; starting from a deliberately wrong calibration the page locks within about 2 seconds and solves a 29 mm-equivalent focal length (18–20 cm ball distances, 9.2 cm spacing). Not supported: single-ball photos; it needs two balls.

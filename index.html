@@ -131,8 +131,9 @@ const SCHEMA = [
   {k:'fov', l:'Field of view °', t:'range', min:40, max:150, step:1, def:90},
   {g:'Calibration'},
   {k:'ballMm', l:'Ball diameter mm', t:'num', def:80},
-  {k:'f35', l:'Focal len (35mm eq)', t:'range', min:15, max:60, step:0.5, def:30},
+  {k:'f35', l:'Focal len (35mm eq)', t:'range', min:12, max:60, step:0.5, def:30},
   {k:'autoCal', l:'Auto ball tracking', t:'check', def:true},
+  {k:'rigUp', l:'Head direction in image', t:'select', opts:['auto','up','left','right','down'], def:'auto'},
   {k:'calEngine', l:'Ball finder', t:'select', opts:['auto','browser','receiver'], def:'auto'},
   {k:'autoRate', l:'Auto rate Hz', t:'range', min:1, max:10, step:1, def:5},
   {k:'autoF', l:'Auto focal length', t:'check', def:true},
@@ -206,12 +207,20 @@ function fitSphere(c){
   const m = solve3(A,b); if(!m) return null; const nm=len(m), cosA=1/nm; if(!(cosA>0 && cosA<1)) return null;
   return mul(m, 1/nm * R/Math.sqrt(1-cosA*cosA));
 }
-function sphereFrame(C){ const fwd = mul(nrm(C),-1); let up=[0,-1,0]; up = nrm(sub(up, mul(fwd, dot(up,fwd)))); return {fwd, up, right: cross(fwd, up)}; }
+// Which way is the wearer's head in the camera image?  Landscape (balls side by side): image-up.  Portrait (balls stacked, left/top ball = wearer's left): image-right by default; pick left/right in settings if your phone is rotated the other way.
+let RIGU = [0,-1,0];
+function updateRig(){
+  let u; switch (S.rigUp) { case 'up': u=[0,-1]; break; case 'left': u=[-1,0]; break; case 'right': u=[1,0]; break; case 'down': u=[0,1]; break;
+    default: { const bx = CAL.R.cx - CAL.L.cx, by = CAL.R.cy - CAL.L.cy; u = Math.abs(bx) >= Math.abs(by) ? [0,-1] : [1,0]; } }
+  RIGU = [u[0], u[1], 0];
+}
+const rigRight = () => [-RIGU[1], RIGU[0], 0];                     // wearer's right, in the image plane
+function sphereFrame(C){ const fwd = mul(nrm(C),-1); let up=RIGU; up = nrm(sub(up, mul(fwd, dot(up,fwd)))); return {fwd, up, right: cross(fwd, up)}; }
 // Headset (phone + cardboard) as an ellipse in the sphere's own longitude/latitude, measured on this rig: [lon0, lat0, half-width, half-height] in degrees
 const MASK_BASE = [[-2.5, 1.0, 38, 24], [-24, 1.5, 38, 25]];
 function maskParams(i){ const m = MASK_BASE[i], k = S.maskScale; return [rad(m[0] + S.maskDx), rad(m[1] + S.maskDy), rad(m[2]*k), rad(m[3]*k)]; }
 function viewBasis(C, yawDeg, pitchDeg){
-  const fwd = mul(nrm(C),-1); let up=[0,-1,0]; up = nrm(sub(up, mul(fwd, dot(up,fwd)))); const right = cross(fwd, up);
+  const fwd = mul(nrm(C),-1); let up=RIGU; up = nrm(sub(up, mul(fwd, dot(up,fwd)))); const right = cross(fwd, up);
   const y=rad(yawDeg), p=rad(pitchDeg);
   const look = add(mul(add(mul(fwd,Math.cos(y)), mul(right,Math.sin(y))), Math.cos(p)), mul(up,Math.sin(p)));
   const vR = sub(mul(right,Math.cos(y)), mul(fwd,Math.sin(y))); const vU = cross(vR, look);
@@ -258,11 +267,12 @@ function renderViews(CL, CR){
   const s = S.viewSize; if (gl.canvas.width !== 2*s || gl.canvas.height !== s){ gl.canvas.width = 2*s; gl.canvas.height = s; vL.width = vR.width = s; vL.height = vR.height = s; }
   gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,video);
   gl.uniform1i(uni.uTex,0); gl.uniform2f(uni.uRes,VW,VH); gl.uniform2f(uni.uC0,VW/2,VH/2); gl.uniform1f(uni.uF,focalPx()); gl.uniform1f(uni.uR,S.ballMm/20); gl.uniform1f(uni.uHalf,Math.tan(rad(S.fov)/2));
+  updateRig(); const swapMask = dot(CL, rigRight()) > dot(CR, rigRight());     // the mask was measured with the wearer's left ball first
   const out = [];
   [[CL,0],[CR,1]].forEach(([C,i]) => {
     const b = viewBasis(C, S.yaw, S.pitch); out.push(b);
     const sf = sphereFrame(C); gl.uniform3fv(uni.uSFwd, sf.fwd); gl.uniform3fv(uni.uSUp, sf.up); gl.uniform3fv(uni.uSRight, sf.right);
-    gl.uniform1f(uni.uMaskOn, S.maskOn ? 1 : 0); gl.uniform4fv(uni.uMask, maskParams(i));
+    gl.uniform1f(uni.uMaskOn, S.maskOn ? 1 : 0); gl.uniform4fv(uni.uMask, maskParams(swapMask ? 1-i : i));
     gl.viewport(i*s,0,s,s); gl.uniform3fv(uni.uC,C); gl.uniform3fv(uni.uLook,b.look); gl.uniform3fv(uni.uRight,b.vR); gl.uniform3fv(uni.uUp,b.vU);
     gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
   });
@@ -506,7 +516,7 @@ function pushOscTarget(){ if (wsOpen) ws.send(JSON.stringify({cmd:'osc', host:S.
 const sendOsc = buf => { if (wsOpen && ws.bufferedAmount < 2e6){ ws.send(buf); sentBytes += buf.byteLength; } };
 
 const M = 0.01;                                                          // cm -> m
-const toOut = p => [p[0]*M, -p[1]*M, -p[2]*M];                           // x right, y up, z toward the wearer (right-handed)
+const toOut = p => [dot(p,rigRight())*M, dot(p,RIGU)*M, -p[2]*M];                           // x right, y up, z toward the wearer (right-handed)
 function pxOf(pt2d, size){ return pt2d ? [pt2d.x*size, pt2d.y*size] : [0, size]; }
 function emit(res, det, size){
   const w = size, h = size; sendOsc(oscPacket('/camerainfo', [w,h,0,0], []));
@@ -624,9 +634,9 @@ function geoInfo(){
   return [CL, CR];
 }
 $('bFit').onclick = () => { if (!ready) return; resetCal(); setRims('searching…', 'bad'); log('searching for the balls…'); };
-function solveF(d){ let lo=15, hi=60;
+function solveF(d, blend=1){ let lo=12, hi=60; const old=S.f35;
   for (let i=0;i<40;i++){ const mid=(lo+hi)/2; S.f35=mid; const g=[fitSphere(circPx(CAL.L)), fitSphere(circPx(CAL.R))]; const mean=g[0]&&g[1]?(len(g[0])+len(g[1]))/2:1e9; if(mean<d) lo=mid; else hi=mid; }
-  setSetting('f35', Math.round((lo+hi)/2*10)/10); log(`focal length solved: ${S.f35} mm eq for ${d} cm`); geoInfo(); }
+  const v=(lo+hi)/2, nf=Math.round((old+(v-old)*blend)*10)/10; S.f35=old; setSetting('f35', nf); if (blend===1) log(`focal length solved: ${S.f35} mm eq for ${d} cm`); geoInfo(); }
 $('bSolve').onclick = () => { const d = parseFloat($('solveD').value); if(ready && d) solveF(d); };
 $('bReset').onclick = () => { localStorage.removeItem(STORE); location.reload(); };
 function onSetting(k){ if (['body','hands','face','poseModel','minConf'].includes(k)) ensureModels(); if (k==='oscHost'||k==='oscPort') pushOscTarget(); if (k==='wsUrl') { connectWS(); connectCal(); } if (k==='autoCal' || k==='calEngine') { resetCal(); setRims(S.autoCal ? 'starting…' : 'manual'); } if (['f35','ballMm'].includes(k)) geoInfo(); }
@@ -657,7 +667,7 @@ function applyCal(m, engine){
     for (const k of ['L','R']) for (const f of ['cx','cy','r']) CAL[k][f] = first ? m[k][f] : CAL[k][f] + (m[k][f] - CAL[k][f]) * 0.6;
     setRims(`locked ${m.L.score.toFixed(2)}/${m.R.score.toFixed(2)} · ${engine}`, 'ok');
   } else setRims(`held · ${engine}`, '');
-  if (lockCount >= 3 && S.autoF && !fSolved) { fSolved = true; const d = parseFloat($('solveD').value); if (d) solveF(d); }
+  if (lockCount >= 3 && S.autoF && m.state === 'locked' && (!fSolved || lockCount % 15 === 0)) { const d = parseFloat($('solveD').value); if (d) { solveF(d, fSolved ? 0.3 : 1); fSolved = true; } }   // keeps re-solving (smoothed) so one bad first lock cannot leave the focal length wrong
   if (lockCount % 10 === 0) save();
 }
 function calTick(){
