@@ -29,7 +29,7 @@ The balls are found and tracked automatically, with **OpenCV**, on either side:
 How it works: Hough circles and sharp-texture blobs propose candidates; each is refined by a radial edge search with RANSAC; the best left/right pair wins. After the first lock it only re-fits around the previous circles (about 20 ms) and searches again, at most once a second, if the fit weakens. One-frame glitches are ignored. The header pill shows `rims: locked 0.57/0.42 · browser` (rim-fit scores), `held`, or `searching…`.
 
 - **Portrait or landscape:** both work. Circles are stored as fractions of the long side. In portrait the "left" ball is the top one.
-- **Focal length:** once locked it is solved from the *Camera→ball cm* value (default 19.3 cm: lens to ball centre for the current rig). Change it if your camera sits elsewhere, then press **Re-detect balls**. The focal length keeps being re-solved (smoothed) while the balls are locked, so one bad first lock can't leave it wrong.
+- **Focal length:** once locked it is solved from the *Camera→ball cm* value (default 18 cm: lens to ball centre, as measured on the current rig). Change it if your camera sits elsewhere, then press **Re-detect balls**. The focal length keeps being re-solved (smoothed) while the balls are locked, so one bad first lock can't leave it wrong.
 - **Portrait phone:** when the balls are stacked vertically the unwrap treats image-*right* as the wearer's up (left/top ball = wearer's left). If your views come out sideways or upside-down, set **Head direction in image** to the other value. Output OSC axes follow the same setting.
 - **Override:** dragging a circle pauses auto-tracking for 8 seconds. Turn *Auto ball tracking* off for fully manual use.
 
@@ -37,7 +37,7 @@ Checked on your recordings: the browser version and the Python version both lock
 
 ## Current rig (12-04)
 
-Two 80 mm chrome balls, **14 cm apart (centre to centre)**, mounted **18 cm in front of the lens**, level with the lens and symmetric about the camera's optical axis. Each ball centre is therefore about 19.3 cm from the lens (√(18² + 7²)), which is the page's default **Camera→ball cm**. Why this layout, from a simple geometric model (not yet checked against real footage):
+Two 80 mm chrome balls, **14 cm apart (centre to centre)**, mounted **18 cm in front of the lens**, level with the lens and symmetric about the camera's optical axis. The page's default **Camera→ball cm** is 18 (lens to ball centre; your recording of the finished rig fits 17.5–18 cm). Why this layout, from a simple geometric model (not yet checked against real footage):
 
 - Ball size in the image depends mostly on distance from the lens, so the balls cannot be both far apart and large. 14 cm / 18 cm keeps about 295 px ball radius at 1080p (about 590 px at 4K) while a wider baseline than the old 9.6 cm cuts the modelled 3D error from about 15.6 cm to about 10 cm.
 - Balls tilting toward each other does nothing (a sphere looks the same from every angle). What matters is that the lens sits exactly between the two ball centres and the rod is perpendicular to the viewing direction. After building, the page's status line shows each ball's distance from the lens; adjust until the two match within about 3%.

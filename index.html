@@ -46,7 +46,7 @@
 </head>
 <body>
 <header>
-  <h1>MeCap mirror-ball tracker <small style="font-weight:400;opacity:.6">build 12-04a</small></h1>
+  <h1>MeCap mirror-ball tracker <small style="font-weight:400;opacity:.6">build 12-04b</small></h1>
   <span class="pill" id="pFps">- fps</span>
   <span class="pill" id="pLat">- ms</span>
   <span class="pill" id="pWs">bridge: off</span>
@@ -90,7 +90,7 @@
           <button id="bSolve">Solve focal length from distance</button>
           <button id="bReset">Reset all</button>
         </div>
-        <div class="row" style="grid-template-columns:118px 1fr"><label>Camera→ball cm</label><input type="number" id="solveD" value="19.3" step="0.5"></div>
+        <div class="row" style="grid-template-columns:118px 1fr"><label>Camera→ball cm</label><input type="number" id="solveD" value="18" step="0.5"></div>
         <div class="hint" id="geo">-</div>
       </fieldset>
     </div>
@@ -284,7 +284,7 @@ function renderViews(CL, CR){
 // Same algorithm as ballfind.py: OpenCV.js proposes circles, a radial edge search + RANSAC refines them, a tracker follows them.
 // Works for landscape and portrait video; results are fractions of the frame's LONG side.
 function bfWorkerSource(){
-  let bfW = 0, bfH = 0, bfRaw = null, bfBlur = null, cvState = 'idle';
+  let bfW = 0, bfH = 0, bfRaw = null, bfBlur = null, cvState = 'idle', prior = null, priorMiss = 0;   // prior = {r: expected ball radius as a fraction of the long side, tol}
   const post = (text, cls) => self.postMessage({type:'status', text, cls});
   async function ensureCV(){
     if (cvState === 'ready') return true; if (cvState === 'failed') return false;
@@ -350,20 +350,22 @@ function bfWorkerSource(){
     } finally { for (const m of dels) { try { m.delete(); } catch(e){} } }
     return out;
   }
-  const pairOk = (a,b) => { const d = Math.hypot(a.cx-b.cx, a.cy-b.cy), mn = Math.min(a.r,b.r), mx = Math.max(a.r,b.r); return Math.abs(a.r-b.r)/mx < .25 && d > 1.55*mn && d < 4.5*mx; };
+  const pairOk = (a,b,gate=.12) => { const d = Math.hypot(a.cx-b.cx, a.cy-b.cy), mn = Math.min(a.r,b.r), mx = Math.max(a.r,b.r); return Math.abs(a.r-b.r)/mx < gate && d > 1.55*mn && d < 4.5*mx; };
   const order = (a,b) => { const hor = Math.abs(a.cx-b.cx) >= Math.abs(a.cy-b.cy); return (hor ? a.cx < b.cx : a.cy < b.cy) ? [a,b] : [b,a]; };
   const pack = c => { const L = Math.max(bfW, bfH); return {cx:c.cx/L, cy:c.cy/L, r:c.r/L, score:c.score, rms:c.rms}; };
   async function find(){
     if (!(await ensureCV())) return {ok:false, state:'error'};
-    const L = Math.max(bfW, bfH), raw = [];
+    const L = Math.max(bfW, bfH), raw = [], P = prior && priorMiss < 6 ? prior : null;     // expected size from the rig; dropped after repeated misses (other phone / zoom)
     for (const c of candidates()) if (raw.every(o => Math.hypot(c.cx-o.cx, c.cy-o.cy) > .15*c.r || Math.abs(c.r-o.r) > .15*c.r)) raw.push(c);
-    const ref = []; for (const c of raw.slice(0,16)){ const r = refine(c); if (r && r.r > .09*L && r.r < .30*L) ref.push(r); }
+    for (const c of raw.slice(0,10)) for (const k of [1.16, 1.32]) if (c.r*k < .30*L) raw.push({cx:c.cx, cy:c.cy, r:c.r*k});      // larger versions: the finder tends to lock the smaller inner reflection, but the two balls must be the same size
+    if (P) for (const c of raw.slice(0,8)) raw.push({cx:c.cx, cy:c.cy, r:P.r*L});          // a circle of the expected size at each candidate centre (the finder tends to lock the smaller inner reflection)
+    const ref = []; for (const c of raw.slice(0,40)){ const r = refine(c); if (r && r.r > .09*L && r.r < .30*L && (!P || Math.abs(r.r/(P.r*L)-1) <= P.tol)) ref.push(r); }
     ref.sort((a,b) => b.score - a.score); const ded = []; for (const c of ref) if (ded.every(o => Math.hypot(c.cx-o.cx, c.cy-o.cy) > .12*c.r || Math.abs(c.r-o.r) > .12*c.r)) ded.push(c);
     let best = null;
     for (let i=0;i<ded.length;i++) for (let j=i+1;j<ded.length;j++){ const a=ded[i], b=ded[j]; if (!pairOk(a,b)) continue;
       const q = Math.min(a.score,b.score) + .3*(a.score+b.score) - 3*(a.rms+b.rms)/(a.r+b.r); if (!best || q > best.q) best = {q,a,b}; }
-    if (!best || Math.min(best.a.score, best.b.score) < .28) return {ok:false, state:'searching'};
-    const [A,B] = order(best.a, best.b); return {ok:true, state:'locked', L:pack(A), R:pack(B)};
+    if (!best || Math.min(best.a.score, best.b.score) < .28){ if (P) priorMiss++; return {ok:false, state:'searching'}; }
+    priorMiss = 0; const [A,B] = order(best.a, best.b); return {ok:true, state:'locked', L:pack(A), R:pack(B)};
   }
   const tracker = {prev:null, hist:[], rejects:0, lost:0, lastSearch:-1e9,
     reset(){ this.prev = null; this.hist = []; this.rejects = 0; this.lost = 0; this.lastSearch = -1e9; },
@@ -373,7 +375,7 @@ function bfWorkerSource(){
           const bad = f => !f || f.score < .25 || Math.abs(f.r/c0.r-1) > .15 || Math.hypot(f.cx-c0.cx, f.cy-c0.cy) > .45*f.r;
           let f = refine(c0, .10); if (bad(f)) f = refine(c0, .30);          // fast motion: look further out before giving up
           if (bad(f)){ r = null; break; } r[k] = pack(f); }
-        if (r && !pairOk({cx:r.L.cx,cy:r.L.cy,r:r.L.r},{cx:r.R.cx,cy:r.R.cy,r:r.R.r})) r = null; }
+        if (r && !pairOk({cx:r.L.cx,cy:r.L.cy,r:r.L.r},{cx:r.R.cx,cy:r.R.cy,r:r.R.r}, .25)) r = null; }
       if (!r){                                                       // lost: search again, but not more often than once a second
         const now = Date.now(); if (now - this.lastSearch < 250) return this.prev && this.lost <= 2 ? {ok:false, state:'held', L:this.prev.L, R:this.prev.R} : {ok:false, state:'searching'};
         this.lastSearch = now; r = await find();
@@ -386,7 +388,7 @@ function bfWorkerSource(){
     }};
   self.onmessage = async e => { const m = e.data;
     if (m.type === 'reset'){ tracker.reset(); return; }
-    if (m.type === 'frame'){ bfW = m.w; bfH = m.h; bfRaw = m.gray; bfBlur = gauss(bfRaw, bfW, bfH, 1.2);
+    if (m.type === 'frame'){ bfW = m.w; bfH = m.h; bfRaw = m.gray; prior = m.prior || null; bfBlur = gauss(bfRaw, bfW, bfH, 1.2);
       let res; try { res = await tracker.update(); } catch(err){ res = {ok:false, state:'error', error:String(err && err.message || err)}; }
       self.postMessage({type:'result', res}); } };
 }
@@ -403,13 +405,15 @@ function bfStart(){
     else if (m.type === 'result'){ const w = bfWaiter; bfWaiter = null; if (w) w(m.res); } };
   bfWorker.onerror = e => { log('ball finder: ' + (e.message || 'worker error')); const w = bfWaiter; bfWaiter = null; if (w) w({ok:false, state:'error'}); };
 }
+// Expected ball radius (fraction of the long side) from the rig: 80 mm ball at the lens-to-centre distance, phone main camera (~25 mm-eq). Rejects the smaller inner reflection that looks like a ball.
+function bfPrior(){ const d = parseFloat($('solveD').value), R = S.ballMm/20; if (!(d > R*1.5)) return null; return {r: (25*1.25/43.2666) * R / Math.sqrt(d*d - R*R), tol: .22}; }
 const bfTracker = {
   reset(){ if (bfWorker) bfWorker.postMessage({type:'reset'}); },
   update(){
     bfStart(); if (!bfWorker) return Promise.resolve({ok:false, state:'error'});
     const s = BF_LONG / Math.max(VW, VH), w = Math.round(VW*s), h = Math.round(VH*s); bfCanvas.width = w; bfCanvas.height = h; bfCtx.drawImage(video, 0, 0, w, h);
     const d = bfCtx.getImageData(0, 0, w, h).data, gray = new Uint8Array(w*h); for (let i=0,j=0;i<gray.length;i++,j+=4) gray[i] = (77*d[j] + 150*d[j+1] + 29*d[j+2]) >> 8;
-    return new Promise(res => { bfWaiter = res; bfWorker.postMessage({type:'frame', w, h, gray}, [gray.buffer]); });
+    return new Promise(res => { bfWaiter = res; bfWorker.postMessage({type:'frame', w, h, gray, prior:bfPrior()}, [gray.buffer]); });
   }};
 
 /* ---------------------------------------------------------------- MediaPipe */
@@ -630,7 +634,7 @@ function draw3d(res){
 /* ---------------------------------------------------------------- geometry readout + buttons */
 function geoInfo(){
   const CL = fitSphere(circPx(CAL.L)), CR = fitSphere(circPx(CAL.R)); if(!CL||!CR){ $('geo').textContent = 'rim circles do not describe spheres'; return null; }
-  $('geo').textContent = `left ball ${len(CL).toFixed(1)} cm, right ${len(CR).toFixed(1)} cm from lens · spacing ${len(sub(CR,CL)).toFixed(1)} cm · f=${focalPx().toFixed(0)} px (${(+S.f35).toFixed(1)} mm) · head ${S.rigUp==='auto'?'auto':S.rigUp} · b12-04a`;
+  $('geo').textContent = `left ball ${len(CL).toFixed(1)} cm, right ${len(CR).toFixed(1)} cm from lens · spacing ${len(sub(CR,CL)).toFixed(1)} cm · f=${focalPx().toFixed(0)} px (${(+S.f35).toFixed(1)} mm) · head ${S.rigUp==='auto'?'auto':S.rigUp} · b12-04b`;
   return [CL, CR];
 }
 $('bFit').onclick = () => { if (!ready) return; resetCal(); setRims('searching…', 'bad'); log('searching for the balls…'); };
