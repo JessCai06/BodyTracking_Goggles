@@ -46,7 +46,7 @@
 </head>
 <body>
 <header>
-  <h1>MeCap mirror-ball tracker <small style="font-weight:400;opacity:.6">build 12-03b</small></h1>
+  <h1>MeCap mirror-ball tracker <small style="font-weight:400;opacity:.6">build 12-04a</small></h1>
   <span class="pill" id="pFps">- fps</span>
   <span class="pill" id="pLat">- ms</span>
   <span class="pill" id="pWs">bridge: off</span>
@@ -90,7 +90,7 @@
           <button id="bSolve">Solve focal length from distance</button>
           <button id="bReset">Reset all</button>
         </div>
-        <div class="row" style="grid-template-columns:118px 1fr"><label>Camera→ball cm</label><input type="number" id="solveD" value="14" step="0.5"></div>
+        <div class="row" style="grid-template-columns:118px 1fr"><label>Camera→ball cm</label><input type="number" id="solveD" value="19.3" step="0.5"></div>
         <div class="hint" id="geo">-</div>
       </fieldset>
     </div>
@@ -127,8 +127,8 @@ const SCHEMA = [
   {k:'maskDx', l:'Mask shift ← → °', t:'range', min:-40, max:40, step:1, def:0},
   {k:'maskDy', l:'Mask shift ↑ ↓ °', t:'range', min:-30, max:30, step:1, def:0},
   {k:'yaw', l:'Yaw °', t:'range', min:-180, max:180, step:1, def:0},
-  {k:'pitch', l:'Pitch ° (− = down)', t:'range', min:-90, max:90, step:1, def:-45},
-  {k:'fov', l:'Field of view °', t:'range', min:40, max:150, step:1, def:100},
+  {k:'pitch', l:'Pitch ° (− = down)', t:'range', min:-90, max:90, step:1, def:-30},
+  {k:'fov', l:'Field of view °', t:'range', min:40, max:150, step:1, def:130},
   {g:'Calibration'},
   {k:'ballMm', l:'Ball diameter mm', t:'num', def:80},
   {k:'f35', l:'Focal len (35mm eq)', t:'range', min:12, max:60, step:0.5, def:30},
@@ -630,7 +630,7 @@ function draw3d(res){
 /* ---------------------------------------------------------------- geometry readout + buttons */
 function geoInfo(){
   const CL = fitSphere(circPx(CAL.L)), CR = fitSphere(circPx(CAL.R)); if(!CL||!CR){ $('geo').textContent = 'rim circles do not describe spheres'; return null; }
-  $('geo').textContent = `left ball ${len(CL).toFixed(1)} cm, right ${len(CR).toFixed(1)} cm from lens · spacing ${len(sub(CR,CL)).toFixed(1)} cm · f=${focalPx().toFixed(0)} px (${(+S.f35).toFixed(1)} mm) · head ${S.rigUp==='auto'?'auto':S.rigUp} · b12-03b`;
+  $('geo').textContent = `left ball ${len(CL).toFixed(1)} cm, right ${len(CR).toFixed(1)} cm from lens · spacing ${len(sub(CR,CL)).toFixed(1)} cm · f=${focalPx().toFixed(0)} px (${(+S.f35).toFixed(1)} mm) · head ${S.rigUp==='auto'?'auto':S.rigUp} · b12-04a`;
   return [CL, CR];
 }
 $('bFit').onclick = () => { if (!ready) return; resetCal(); setRims('searching…', 'bad'); log('searching for the balls…'); };
@@ -664,7 +664,7 @@ function applyCal(m, engine){
   if (!m.L || !m.R) { setRims(m.state === 'error' ? 'error (no OpenCV)' : 'searching…', 'bad'); lockCount = 0; return; }
   if (m.state === 'locked') {
     const first = lockCount === 0; lockCount++; calLocked = true; everLocked = true;
-    for (const k of ['L','R']) for (const f of ['cx','cy','r']) CAL[k][f] = first ? m[k][f] : CAL[k][f] + (m[k][f] - CAL[k][f]) * 0.6;
+    for (const k of ['L','R']) for (const f of ['cx','cy','r']) CAL[k][f] = first ? m[k][f] : CAL[k][f] + (m[k][f] - CAL[k][f]) * (lockCount < 12 ? 0.6 : 0.15);
     setRims(`locked ${m.L.score.toFixed(2)}/${m.R.score.toFixed(2)} · ${engine}`, 'ok');
   } else setRims(`held · ${engine}`, '');
   if (lockCount >= 3 && S.autoF && m.state === 'locked' && (!fSolved || lockCount % 6 === 0)) { const d = parseFloat($('solveD').value); if (d) { solveF(d, fSolved ? 0.5 : 1); fSolved = true; } }   // keeps re-solving (smoothed) so one bad first lock cannot leave the focal length wrong
