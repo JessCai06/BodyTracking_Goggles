@@ -37,7 +37,7 @@ Checked on your recordings: the browser version and the Python version both lock
 
 ## Headset mask
 
-The phone and cardboard sit in a fixed spot in each ball's view and tend to pull the body model onto them. **Mask headset** (on by default) paints that spot gray before the models see it. The ellipses were measured on your rig (left ball centred at longitude −2.5°, right at −24°, about 38° × 24° each); *Mask size* and the two *Mask shift* sliders adjust them, and the gray patch is visible in the unwrapped views so you can line it up. If you rebuild the rig, re-align it or turn it off. On your footage it roughly doubled the number of joints whose two views agree in an offline test, but in a short in-page test it made no clear difference, so judge it on your own recordings.
+The phone and cardboard sit in a fixed spot in each ball's view and tend to pull the body model onto them. **Mask headset** (off by default since 12-03: on your recording it cut pose detection from about 97% to 60–87% per view, because it also hides the face the model uses to find you; the default view is now 100° so outstretched arms are not cropped) paints that spot gray before the models see it. The ellipses were measured on your rig (left ball centred at longitude −2.5°, right at −24°, about 38° × 24° each); *Mask size* and the two *Mask shift* sliders adjust them, and the gray patch is visible in the unwrapped views so you can line it up. If you rebuild the rig, re-align it or turn it off. On your footage it roughly doubled the number of joints whose two views agree in an offline test, but in a short in-page test it made no clear difference, so judge it on your own recordings.
 
 ## Tracking the balls through fast motion
 
