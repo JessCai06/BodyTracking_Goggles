@@ -46,7 +46,7 @@
 </head>
 <body>
 <header>
-  <h1>MeCap mirror-ball tracker <small style="font-weight:400;opacity:.6">build 12-02c</small></h1>
+  <h1>MeCap mirror-ball tracker <small style="font-weight:400;opacity:.6">build 12-03a</small></h1>
   <span class="pill" id="pFps">- fps</span>
   <span class="pill" id="pLat">- ms</span>
   <span class="pill" id="pWs">bridge: off</span>
@@ -128,7 +128,7 @@ const SCHEMA = [
   {k:'maskDy', l:'Mask shift ↑ ↓ °', t:'range', min:-30, max:30, step:1, def:0},
   {k:'yaw', l:'Yaw °', t:'range', min:-180, max:180, step:1, def:0},
   {k:'pitch', l:'Pitch ° (− = down)', t:'range', min:-90, max:90, step:1, def:-45},
-  {k:'fov', l:'Field of view °', t:'range', min:40, max:150, step:1, def:90},
+  {k:'fov', l:'Field of view °', t:'range', min:40, max:150, step:1, def:110},
   {g:'Calibration'},
   {k:'ballMm', l:'Ball diameter mm', t:'num', def:80},
   {k:'f35', l:'Focal len (35mm eq)', t:'range', min:12, max:60, step:0.5, def:30},
@@ -630,7 +630,7 @@ function draw3d(res){
 /* ---------------------------------------------------------------- geometry readout + buttons */
 function geoInfo(){
   const CL = fitSphere(circPx(CAL.L)), CR = fitSphere(circPx(CAL.R)); if(!CL||!CR){ $('geo').textContent = 'rim circles do not describe spheres'; return null; }
-  $('geo').textContent = `left ball ${len(CL).toFixed(1)} cm, right ${len(CR).toFixed(1)} cm from lens · spacing ${len(sub(CR,CL)).toFixed(1)} cm · f=${focalPx().toFixed(0)} px (${(+S.f35).toFixed(1)} mm) · head ${S.rigUp==='auto'?'auto':S.rigUp} · b12-02c`;
+  $('geo').textContent = `left ball ${len(CL).toFixed(1)} cm, right ${len(CR).toFixed(1)} cm from lens · spacing ${len(sub(CR,CL)).toFixed(1)} cm · f=${focalPx().toFixed(0)} px (${(+S.f35).toFixed(1)} mm) · head ${S.rigUp==='auto'?'auto':S.rigUp} · b12-03a`;
   return [CL, CR];
 }
 $('bFit').onclick = () => { if (!ready) return; resetCal(); setRims('searching…', 'bad'); log('searching for the balls…'); };
