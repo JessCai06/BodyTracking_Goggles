@@ -128,7 +128,13 @@ const SCHEMA = [
   {k:'maskDy', l:'Mask shift ↑ ↓ °', t:'range', min:-30, max:30, step:1, def:0},
   {k:'yaw', l:'Yaw °', t:'range', min:-180, max:180, step:1, def:0},
   {k:'pitch', l:'Pitch ° (− = down)', t:'range', min:-90, max:90, step:1, def:-30},
-  {k:'fov', l:'Field of view °', t:'range', min:40, max:150, step:1, def:130},
+  {k:'fov', l:'Field of view ° (tilted mode)', t:'range', min:40, max:150, step:1, def:130},
+  {k:'levelView', l:'Level shared view (recommended)', t:'check', def:true},
+  {k:'lvFov', l:'Level view: field of view °', t:'range', min:60, max:150, step:1, def:135},
+  {k:'lvRight', l:'Level view: body right of lens cm', t:'range', min:-30, max:30, step:1, def:10},
+  {k:'lvDown', l:'Level view: body below lens cm', t:'range', min:0, max:80, step:1, def:25},
+  {k:'lvBack', l:'Level view: body behind lens cm', t:'range', min:-20, max:60, step:1, def:12},
+  {k:'maskOther', l:'Hide the other ball in each view', t:'check', def:true},
   {g:'Calibration'},
   {k:'ballMm', l:'Ball diameter mm', t:'num', def:80},
   {k:'f35', l:'Focal len (35mm eq)', t:'range', min:12, max:60, step:0.5, def:30},
@@ -144,7 +150,7 @@ const SCHEMA = [
   {k:'wsUrl', l:'Bridge URL', t:'text', def:''},
 ];
 const DEF_CAL = {L:{cx:0.322, cy:0.158, r:0.194}, R:{cx:0.739, cy:0.157, r:0.181}}; // fractions of frame width
-const BUILD = '12-04c';
+const BUILD = '12-05a';
 const STORE = 'mecap.v2';
 let S = {}, CAL = JSON.parse(JSON.stringify(DEF_CAL));
 try { const j = JSON.parse(localStorage.getItem(STORE) || '{}'); S = j.S || {}; if (j.CAL) CAL = j.CAL; } catch(e){}
@@ -220,7 +226,17 @@ function sphereFrame(C){ const fwd = mul(nrm(C),-1); let up=RIGU; up = nrm(sub(u
 // Headset (phone + cardboard) as an ellipse in the sphere's own longitude/latitude, measured on this rig: [lon0, lat0, half-width, half-height] in degrees
 const MASK_BASE = [[-2.5, 1.0, 38, 24], [-24, 1.5, 38, 25]];
 function maskParams(i){ const m = MASK_BASE[i], k = S.maskScale; return [rad(m[0] + S.maskDx), rad(m[1] + S.maskDy), rad(m[2]*k), rad(m[3]*k)]; }
+const viewFov = () => S.levelView ? S.lvFov : S.fov;
+// Level shared view: both balls render a camera that looks straight back (same orientation for both, verticals stay vertical, so the two views are a rectified pair).
+// The image window is slid (off-axis) toward where the body is, so the body is centred without tilting the camera.
+function levelBasis(C){
+  const look=[0,0,-1], up=RIGU, vR=cross(look, up), vU=cross(vR, look);
+  const B = add(add(mul(rigRight(), S.lvRight), mul(RIGU, -S.lvDown)), [0,0,-S.lvBack]);
+  const d = sub(B, C), k = Math.max(5, dot(d, look));
+  return {look, vR, vU, uo: dot(d,vR)/k, wo: dot(d,vU)/k};
+}
 function viewBasis(C, yawDeg, pitchDeg){
+  if (S.levelView) return levelBasis(C);
   const fwd = mul(nrm(C),-1); let up=RIGU; up = nrm(sub(up, mul(fwd, dot(up,fwd)))); const right = cross(fwd, up);
   const y=rad(yawDeg), p=rad(pitchDeg);
   const look = add(mul(add(mul(fwd,Math.cos(y)), mul(right,Math.sin(y))), Math.cos(p)), mul(up,Math.sin(p)));
@@ -229,7 +245,7 @@ function viewBasis(C, yawDeg, pitchDeg){
 }
 function mirrorPoint(C, R, v){ let d = nrm(C), p = C; for (let i=0;i<12;i++){ const n = nrm(sub(v,d)); p = add(C, mul(n,R)); d = nrm(p); } return p; }
 function pixelRay(C, basis, px, py, size){            // pixel in unwrapped view -> {o: point on ball, v: outgoing direction}
-  const half = Math.tan(rad(S.fov)/2), u = ((px+.5)/size*2-1)*half, w = -((py+.5)/size*2-1)*half;
+  const half = Math.tan(rad(viewFov())/2), u = ((px+.5)/size*2-1)*half + (basis.uo||0), w = -((py+.5)/size*2-1)*half + (basis.wo||0);
   const v = nrm(add(add(basis.look, mul(basis.vR,u)), mul(basis.vU,w)));
   return {o: mirrorPoint(C, S.ballMm/20, v), v};
 }
@@ -242,12 +258,13 @@ function triangulate(r1, r2){
 /* ---------------------------------------------------------------- WebGL unwrap */
 const gl = document.createElement('canvas').getContext('webgl', {preserveDrawingBuffer:false, antialias:false});
 const VS = `attribute vec2 a; varying vec2 vUv; void main(){ vUv=a*.5+.5; gl_Position=vec4(a,0.,1.); }`;
-const FS = `precision highp float; varying vec2 vUv; uniform sampler2D uTex; uniform vec2 uRes, uC0; uniform float uF, uR, uHalf;
+const FS = `precision highp float; varying vec2 vUv; uniform sampler2D uTex; uniform vec2 uRes, uC0, uOff; uniform float uF, uR, uHalf; uniform vec4 uOther;
 uniform vec3 uC, uLook, uRight, uUp, uSFwd, uSUp, uSRight; uniform vec4 uMask; uniform float uMaskOn;
- void main(){ vec2 t=(vUv*2.-1.)*uHalf; vec3 v=normalize(uLook+t.x*uRight+t.y*uUp);
+ void main(){ vec2 t=(vUv*2.-1.)*uHalf+uOff; vec3 v=normalize(uLook+t.x*uRight+t.y*uUp);
   vec3 cn=normalize(uC), d=cn, p=uC, n=vec3(0.);
   for(int i=0;i<12;i++){ n=normalize(v-d); p=uC+uR*n; d=normalize(p); }
   if (dot(v,cn)>0.9902 || dot(n,d)>=0.0 || p.z<=0.) { gl_FragColor=vec4(0.,0.,0.,1.); return; }
+  if (dot(v,uOther.xyz)>uOther.w) { gl_FragColor=vec4(.5,.5,.5,1.); return; }   // the other ball: it shows a small clean copy of the person that the pose model prefers
   if (uMaskOn>0.5) {                       // paint over the headset (phone + cardboard), which never moves in the sphere's frame
     float lon=atan(dot(v,uSRight),dot(v,uSFwd)), lat=asin(clamp(dot(v,uSUp),-1.,1.));
     float dl=mod(lon-uMask.x+3.14159265,6.2831853)-3.14159265, dt=lat-uMask.y;
@@ -259,7 +276,7 @@ function initGL(){
   prog=gl.createProgram(); gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS)); gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS)); gl.linkProgram(prog); gl.useProgram(prog);
   const buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
   const loc=gl.getAttribLocation(prog,'a'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
-  for (const n of ['uTex','uRes','uC0','uF','uR','uHalf','uC','uLook','uRight','uUp','uSFwd','uSUp','uSRight','uMask','uMaskOn']) uni[n]=gl.getUniformLocation(prog,n);
+  for (const n of ['uTex','uRes','uC0','uF','uR','uHalf','uC','uLook','uRight','uUp','uSFwd','uSUp','uSRight','uMask','uMaskOn','uOff','uOther']) uni[n]=gl.getUniformLocation(prog,n);
   tex=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,tex);
   for (const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,k,v);
 }
@@ -267,11 +284,14 @@ const vL=$('vL'), vR=$('vR'), cL=vL.getContext('2d'), cR=vR.getContext('2d');
 function renderViews(CL, CR){
   const s = S.viewSize; if (gl.canvas.width !== 2*s || gl.canvas.height !== s){ gl.canvas.width = 2*s; gl.canvas.height = s; vL.width = vR.width = s; vL.height = vR.height = s; }
   gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,video);
-  gl.uniform1i(uni.uTex,0); gl.uniform2f(uni.uRes,VW,VH); gl.uniform2f(uni.uC0,VW/2,VH/2); gl.uniform1f(uni.uF,focalPx()); gl.uniform1f(uni.uR,S.ballMm/20); gl.uniform1f(uni.uHalf,Math.tan(rad(S.fov)/2));
+  gl.uniform1i(uni.uTex,0); gl.uniform2f(uni.uRes,VW,VH); gl.uniform2f(uni.uC0,VW/2,VH/2); gl.uniform1f(uni.uF,focalPx()); gl.uniform1f(uni.uR,S.ballMm/20); gl.uniform1f(uni.uHalf,Math.tan(rad(viewFov())/2));
   updateRig(); const swapMask = dot(CL, rigRight()) > dot(CR, rigRight());     // the mask was measured with the wearer's left ball first
   const out = [];
   [[CL,0],[CR,1]].forEach(([C,i]) => {
     const b = viewBasis(C, S.yaw, S.pitch); out.push(b);
+    gl.uniform2f(uni.uOff, b.uo||0, b.wo||0);
+    { const Co = i ? CL : CR, dv = sub(Co, C), dist = len(dv), dl = Math.asin(Math.min(1, (S.ballMm/20)/dist)) + rad(4); const nd = mul(dv, 1/dist);
+      gl.uniform4f(uni.uOther, nd[0], nd[1], nd[2], S.maskOther ? Math.cos(dl) : 2); }
     const sf = sphereFrame(C); gl.uniform3fv(uni.uSFwd, sf.fwd); gl.uniform3fv(uni.uSUp, sf.up); gl.uniform3fv(uni.uSRight, sf.right);
     gl.uniform1f(uni.uMaskOn, S.maskOn ? 1 : 0); gl.uniform4fv(uni.uMask, maskParams(swapMask ? 1-i : i));
     gl.viewport(i*s,0,s,s); gl.uniform3fv(uni.uC,C); gl.uniform3fv(uni.uLook,b.look); gl.uniform3fv(uni.uRight,b.vR); gl.uniform3fv(uni.uUp,b.vU);
@@ -331,6 +351,13 @@ function bfWorkerSource(){
     const P = pts.filter((_,i) => str[i] >= thr); if (P.length < 40) return null; const o = ransac(P, c.r); if (!o) return null;
     return {cx:o.c.cx, cy:o.c.cy, r:o.c.r, score:o.nIn/P.length, rms:o.rms};
   }
+  // Edge energy averaged over an annulus (fractions of r). A real ball silhouette has smooth wall just outside it and busy chrome just inside; an inner reflection has chrome on both sides.
+  function ringEnergy(c, f0, f1){ const w=bfW, h=bfH, g=bfBlur; let s=0, n=0;
+    for (let a=0;a<72;a++){ const ca=Math.cos(a*Math.PI/36), sa=Math.sin(a*Math.PI/36);
+      for (let k=0;k<4;k++){ const rr=c.r*(f0+(f1-f0)*k/3), x=c.cx+ca*rr, y=c.cy+sa*rr; if (x<2||y<2||x>=w-3||y>=h-3) continue;
+        const i=(y|0)*w+(x|0); s+=Math.abs(g[i+1]-g[i-1])+Math.abs(g[i+w]-g[i-w]); n++; } }
+    return n > 40 ? s/n : null; }
+  function rimRatio(c){ const o=ringEnergy(c,1.05,1.16), i=ringEnergy(c,.80,.95); return (o==null||i==null||i<1e-6) ? .5 : Math.min(1.5, o/i); }
   function candidates(){
     const cv = self.cv, L = Math.max(bfW, bfH), out = [], dels = []; const M = (...a) => { const m = new cv.Mat(...a); dels.push(m); return m; };
     try {
@@ -360,11 +387,11 @@ function bfWorkerSource(){
     for (const c of candidates()) if (raw.every(o => Math.hypot(c.cx-o.cx, c.cy-o.cy) > .15*c.r || Math.abs(c.r-o.r) > .15*c.r)) raw.push(c);
     for (const c of raw.slice(0,10)) for (const k of [1.16, 1.32]) if (c.r*k < .30*L) raw.push({cx:c.cx, cy:c.cy, r:c.r*k});      // larger versions: the finder tends to lock the smaller inner reflection, but the two balls must be the same size
     if (P) for (const c of raw.slice(0,8)) raw.push({cx:c.cx, cy:c.cy, r:P.r*L});          // a circle of the expected size at each candidate centre (the finder tends to lock the smaller inner reflection)
-    const ref = []; for (const c of raw.slice(0,40)){ const r = refine(c); if (r && r.r > .09*L && r.r < .30*L && (!P || Math.abs(r.r/(P.r*L)-1) <= P.tol)) ref.push(r); }
+    const ref = []; for (const c of raw.slice(0,40)){ const r = refine(c); if (r && r.r > .09*L && r.r < .30*L && (!P || Math.abs(r.r/(P.r*L)-1) <= P.tol)) { r.rim = rimRatio(r); ref.push(r); } }
     ref.sort((a,b) => b.score - a.score); const ded = []; for (const c of ref) if (ded.every(o => Math.hypot(c.cx-o.cx, c.cy-o.cy) > .12*c.r || Math.abs(c.r-o.r) > .12*c.r)) ded.push(c);
     let best = null;
     for (let i=0;i<ded.length;i++) for (let j=i+1;j<ded.length;j++){ const a=ded[i], b=ded[j]; if (!pairOk(a,b)) continue;
-      const q = Math.min(a.score,b.score) + .3*(a.score+b.score) - 3*(a.rms+b.rms)/(a.r+b.r); if (!best || q > best.q) best = {q,a,b}; }
+      const q = Math.min(a.score,b.score) + .3*(a.score+b.score) - 3*(a.rms+b.rms)/(a.r+b.r) - .8*(a.rim+b.rim); if (!best || q > best.q) best = {q,a,b}; }
     if (!best || Math.min(best.a.score, best.b.score) < .28){ if (P) priorMiss++; return {ok:false, state:'searching'}; }
     priorMiss = 0; const [A,B] = order(best.a, best.b); return {ok:true, state:'locked', L:pack(A), R:pack(B)};
   }
