@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#000000">
+<title>capture</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+</style>
+</head>
+<body>
+<video id="v" playsinline muted autoplay></video>
+<script>
+// Nothing but the rear camera, full screen, uncropped. No text, buttons or overlays, so a screen recording of this page is clean raw footage.
+// If the camera did not start (permission prompt dismissed), tap anywhere to try again.
+const v = document.getElementById('v');
+async function start() {
+  try {
+    const old = v.srcObject; if (old) old.getTracks().forEach(t => t.stop());
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } } });
+    v.srcObject = stream; await v.play();
+    try { if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {}
+  } catch (e) { /* stay blank */ }
+}
+document.addEventListener('pointerdown', () => { if (!v.srcObject || v.paused) start(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && (!v.srcObject || v.paused)) start(); });
+start();
+</script>
+</body>
+</html>
