@@ -46,7 +46,7 @@
 </head>
 <body>
 <header>
-  <h1>MeCap mirror-ball tracker <small style="font-weight:400;opacity:.6">build 12-04b</small></h1>
+  <h1>MeCap mirror-ball tracker <small style="font-weight:400;opacity:.6">build <span id="buildTag"></span></small></h1>
   <span class="pill" id="pFps">- fps</span>
   <span class="pill" id="pLat">- ms</span>
   <span class="pill" id="pWs">bridge: off</span>
@@ -144,6 +144,7 @@ const SCHEMA = [
   {k:'wsUrl', l:'Bridge URL', t:'text', def:''},
 ];
 const DEF_CAL = {L:{cx:0.322, cy:0.158, r:0.194}, R:{cx:0.739, cy:0.157, r:0.181}}; // fractions of frame width
+const BUILD = '12-04c';
 const STORE = 'mecap.v2';
 let S = {}, CAL = JSON.parse(JSON.stringify(DEF_CAL));
 try { const j = JSON.parse(localStorage.getItem(STORE) || '{}'); S = j.S || {}; if (j.CAL) CAL = j.CAL; } catch(e){}
@@ -634,13 +635,15 @@ function draw3d(res){
 /* ---------------------------------------------------------------- geometry readout + buttons */
 function geoInfo(){
   const CL = fitSphere(circPx(CAL.L)), CR = fitSphere(circPx(CAL.R)); if(!CL||!CR){ $('geo').textContent = 'rim circles do not describe spheres'; return null; }
-  $('geo').textContent = `left ball ${len(CL).toFixed(1)} cm, right ${len(CR).toFixed(1)} cm from lens · spacing ${len(sub(CR,CL)).toFixed(1)} cm · f=${focalPx().toFixed(0)} px (${(+S.f35).toFixed(1)} mm) · head ${S.rigUp==='auto'?'auto':S.rigUp} · b12-04b`;
+  $('geo').textContent = `left ball ${len(CL).toFixed(1)} cm, right ${len(CR).toFixed(1)} cm from lens · spacing ${len(sub(CR,CL)).toFixed(1)} cm · f=${focalPx().toFixed(0)} px (${(+S.f35).toFixed(1)} mm) · head ${S.rigUp==='auto'?'auto':S.rigUp} · b${BUILD}`;
   return [CL, CR];
 }
 $('bFit').onclick = () => { if (!ready) return; resetCal(); setRims('searching…', 'bad'); log('searching for the balls…'); };
-function solveF(d, blend=1){ let lo=12, hi=60; const old=S.f35;
+// The main camera's focal length is about 24-27 mm-eq (video crop 22-30), so the automatic solve stays inside 20-32: a wildly wrong distance entry used to push it to the 60 mm limit and wreck the unwrap.
+const F_LO = 20, F_HI = 32;
+function solveF(d, blend=1){ let lo=F_LO, hi=F_HI; const old=Math.min(F_HI, Math.max(F_LO, +S.f35 || 26));
   for (let i=0;i<40;i++){ const mid=(lo+hi)/2; S.f35=mid; const g=[fitSphere(circPx(CAL.L)), fitSphere(circPx(CAL.R))]; const mean=g[0]&&g[1]?(len(g[0])+len(g[1]))/2:1e9; if(mean<d) lo=mid; else hi=mid; }
-  const v=(lo+hi)/2, nf=Math.round((old+(v-old)*blend)*10)/10; S.f35=old; setSetting('f35', nf); if (blend===1) log(`focal length solved: ${S.f35} mm eq for ${d} cm`); geoInfo(); }
+  const v=(lo+hi)/2, nf=Math.round((old+(v-old)*blend)*10)/10; S.f35=old; setSetting('f35', nf); if (v <= F_LO+0.3 || v >= F_HI-0.3) log(`focal length solve hit the ${v < 26 ? 'low' : 'high'} limit (${v.toFixed(1)} mm): check Camera→ball cm and the ball size (${S.ballMm} mm)`); else if (blend===1) log(`focal length solved: ${S.f35} mm eq for ${d} cm`); geoInfo(); }
 $('bSolve').onclick = () => { const d = parseFloat($('solveD').value); if(ready && d) solveF(d); };
 $('bReset').onclick = () => { localStorage.removeItem(STORE); location.reload(); };
 function onSetting(k){ if (['body','hands','face','poseModel','minConf'].includes(k)) ensureModels(); if (k==='oscHost'||k==='oscPort') pushOscTarget(); if (k==='wsUrl') { connectWS(); connectCal(); } if (k==='autoCal' || k==='calEngine') { resetCal(); setRims(S.autoCal ? 'starting…' : 'manual'); } if (['f35','ballMm'].includes(k)) geoInfo(); }
@@ -754,6 +757,13 @@ function tick(){
 }
 
 /* ---------------------------------------------------------------- start */
+$('buildTag').textContent = BUILD;
+// Self-update: GitHub Pages caches for ~10 min and phones cache harder, so ask the server for the newest page and reload through a cache-busting query if it has a different build.
+if (location.protocol.startsWith('http')) fetch(location.pathname, {cache:'no-store'}).then(r => r.text()).then(t => {
+  const m = t.match(/const BUILD = '([^']+)'/); if (!m || m[1] === BUILD) return;
+  const q = new URLSearchParams(location.search); if (q.get('v') === m[1]) return; q.set('v', m[1]);
+  log(`new build ${m[1]} found, reloading`); location.replace(location.pathname + '?' + q.toString() + location.hash);
+}).catch(() => {});
 try { initGL(); } catch(e){ log('WebGL unavailable: ' + e.message); }
 connectWS(); connectCal(); ensureModels(); tick();
 const q0 = new URLSearchParams(location.search);
