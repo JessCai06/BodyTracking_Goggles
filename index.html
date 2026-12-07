@@ -204,6 +204,7 @@
         <h2>Measured body</h2>
         <table>
           <tr><td class="m">Shoulder width (your reference, edit if you know it)</td><td><input type="number" id="cAnchor" step="0.5"> cm</td></tr>
+          <tr><td class="m">Wingspan (fingertip to fingertip, edit if you know it)</td><td><input type="number" id="cWing" step="1"> cm</td></tr>
           <tr><td class="m">Arm span (wrist to wrist)</td><td id="rSpan">-</td></tr>
           <tr><td class="m">Arm length</td><td id="rArm">-</td></tr>
           <tr><td class="m">Upper arm</td><td id="rUA">-</td></tr>
@@ -293,18 +294,19 @@ const SCHEMA = [
   {k:'requireCal', l:'Require body calibration', t:'check', def:true},
   {k:'calLock', l:'Use calibrated scale', t:'check', def:true},
   {k:'refine', l:'Refine 3D with body measurements', t:'check', def:true},
-  {k:'shoulderCm', l:'Shoulder width cm', t:'num', def:46},
+  {k:'shoulderCm', l:'Shoulder width cm', t:'num', def:42},
+  {k:'wingspanCm', l:'Wingspan cm (fingertip to fingertip)', t:'num', def:175},
   {k:'scaleToShoulder', l:'Scale skeleton to shoulder width', t:'check', def:true},
   {k:'dropLegs', l:'Delete leg data', t:'check', def:true},
   {k:'levelHips', l:'Rebuild level hips', t:'check', def:true},
   {k:'hipRatio', l:'Hip width / shoulder width', t:'range', min:0.4, max:1, step:0.01, def:0.8},
-  {k:'torsoCm', l:'Shoulders to hips cm', t:'num', def:50},
+  {k:'torsoCm', l:'Shoulders to hips cm', t:'num', def:46},
   {k:'maxLean', l:'Max torso lean °', t:'range', min:0, max:90, step:1, def:30},
   {k:'smooth3d', l:'3D smoothing (0 = off)', t:'range', min:0, max:0.95, step:0.05, def:0.7},
   {k:'depthStretch', l:'Depth stretch', t:'range', min:0.5, max:4, step:0.1, def:1},
   {k:'fixArms', l:'Fix arm bone lengths', t:'check', def:true},
   {k:'armUA', l:'Upper arm cm', t:'num', def:25},
-  {k:'armFA', l:'Forearm cm', t:'num', def:22},
+  {k:'armFA', l:'Forearm cm', t:'num', def:27.5},
   {k:'handCm', l:'Max hand length cm', t:'num', def:14},
   {g:'Calibration'},
   {k:'ballMm', l:'Ball diameter mm', t:'num', def:80},
@@ -322,8 +324,8 @@ const SCHEMA = [
   {k:'wsUrl', l:'Bridge URL', t:'text', def:''},
 ];
 const DEF_CAL = {L:{cx:0.322, cy:0.158, r:0.194}, R:{cx:0.739, cy:0.157, r:0.181}}; // fractions of frame width
-const BUILD = '12-06a';
-const STORE = 'mecap.v6';
+const BUILD = '12-07d';
+const STORE = 'mecap.v7';
 let S = {}, CAL = JSON.parse(JSON.stringify(DEF_CAL));
 try { const j = JSON.parse(localStorage.getItem(STORE) || '{}'); S = j.S || {}; if (j.CAL) CAL = j.CAL; } catch(e){}
 for (const f of SCHEMA) if (f.k && S[f.k] === undefined) S[f.k] = f.def;
@@ -398,7 +400,7 @@ function sphereFrame(C){ const fwd = mul(nrm(C),-1); let up=RIGU; up = nrm(sub(u
 // Headset (phone + cardboard) as an ellipse in the sphere's own longitude/latitude, measured on this rig: [lon0, lat0, half-width, half-height] in degrees
 const MASK_BASE = [[-2.5, 1.0, 38, 24], [-24, 1.5, 38, 25]];
 function maskParams(i){ const m = MASK_BASE[i], k = S.maskScale; return [rad(m[0] + S.maskDx), rad(m[1] + S.maskDy), rad(m[2]*k), rad(m[3]*k)]; }
-const viewFov = () => S.steer ? S.steerFov : S.levelView ? S.lvFov : S.fov;
+const viewFov = () => S.steer ? (calib.active ? Math.max(S.steerFov, 130) : S.steerFov) : S.levelView ? S.lvFov : S.fov;
 // Level shared view: both balls render a camera that looks straight back (same orientation for both, verticals stay vertical, so the two views are a rectified pair).
 // The image window is slid (off-axis) toward where the body is, so the body is centred without tilting the camera.
 function levelBasis(C){
@@ -824,11 +826,11 @@ function refine3d(raw, rays){
 }
 
 // 33-landmark triangulation with the rays kept, for the refinement
-function tri33(dets, bases, Cs, size){
-  const R = S.ballMm/20, half = Math.tan(rad(viewFov())/2), vis = l => l.visibility ?? 1, rays = [];
-  const pts = dets[0].map((a, j) => { const b = dets[1][j]; if (vis(a) < S.minVis || vis(b) < S.minVis) return null;
+function tri33(dets, bases, Cs, size, loose){
+  const R = S.ballMm/20, mv = loose ? 0.3 : S.minVis, mg = loose ? S.maxGap*1.6 : S.maxGap, half = Math.tan(rad(viewFov())/2), vis = l => l.visibility ?? 1, rays = [];
+  const pts = dets[0].map((a, j) => { const b = dets[1][j]; if (vis(a) < mv || vis(b) < mv) return null;
     const r = [[0,a],[1,b]].map(([i,l]) => { const v = rayDir(bases[i], half, l.x, l.y); return {o: mirrorPoint(Cs[i], R, v), v}; });
-    rays[j] = r; const t = triangulate(r[0], r[1]); if (!t || t.gap > S.maxGap || len(t.p) > S.maxDist) return null; return t; });
+    rays[j] = r; const t = triangulate(r[0], r[1]); if (!t || t.gap > mg || len(t.p) > S.maxDist) return null; return t; });
   return {pts, rays};
 }
 function steerUpdate(i, C, d, b){
@@ -853,7 +855,7 @@ function runTracking(CL, CR, bases, ts){
   out.p2 = det;
   for (const i of [0,1]){ const d = det[i].pose; lastCheck[i] = d ? headCheck(d) : 'na'; invStats.n[i]++; if (lastCheck[i] !== 'na') invStats.chk[i]++; if (lastCheck[i] === 'bad') invStats.bad[i]++; }
   const Cs = [CL, CR]; for (const i of [0,1]) steerUpdate(i, Cs[i], det[i].pose, bases[i]);
-  if (calib.active && det[0].pose && det[1].pose) out.raw = tri33([det[0].pose, det[1].pose], bases, Cs, size);
+  if (calib.active && det[0].pose && det[1].pose) out.raw = tri33([det[0].pose, det[1].pose], bases, Cs, size, true);
   if (calib.active) calFrame(out, det, bases, Cs, performance.now());
   let kS = 1;
   if (S.steer && S.refine){
@@ -966,15 +968,17 @@ const calSigOk = (sig, CL, CR) => { if (!sig) return false; const n = calSig(CL,
 const calAllows = () => !S.requireCal || calib.ok || calib.dismissed;
 
 // Pure solver: rec = {pos, tpose, circ, fwd} arrays of frames {11: [x,y,z], 12:..., ...} in raw cm; anchor = the person's shoulder width in cm.
-function calSolve(rec, anchor){
+function calSolve(rec, anchor, wing, handRef){
   const have = (arr, ids) => arr.filter(f => ids.every(j => f[j]));
-  const T = have(rec.tpose, [11,12,15,16]);
-  if (T.length < 12) return {error: 'The T-pose was not seen long enough (need both shoulders and both wrists).'};
+  const T = have(rec.tpose, [11,12,15,16]), useWing = wing > anchor + 40;
+  if (T.length < 12 && !useWing) return {error: 'The T-pose was not seen long enough (need both shoulders and both wrists).'};
   const rawSh = med(have(rec.tpose.concat(rec.pos), [11,12]).map(f => len(sub(f[11], f[12]))));
   if (!(rawSh > 1)) return {error: 'Shoulders were not measurable.'};
-  const k = anchor / rawSh, span = k * med(T.map(f => len(sub(f[15], f[16])))), armLen = (span - anchor) / 2;
+  const k = anchor / rawSh, measSpan = T.length >= 12 ? k * med(T.map(f => len(sub(f[15], f[16])))) : null;
+  // wingspan (fingertip to fingertip) = shoulders + 2 x (upper arm + forearm + hand), so with a known wingspan the arm length is known without trusting the 3D wrists
+  const armWing = useWing ? (wing - anchor) / 2 - (handRef || 14) : null, span = armWing ? anchor + 2*armWing : measSpan, armLen = armWing || (measSpan - anchor) / 2;
   if (!(armLen > 35 && armLen < 95)) return {error: `Arm length came out ${armLen.toFixed(0)} cm: not plausible. Check the shoulder width you entered and redo the T-pose with straight arms.`};
-  const r = {k, anchor, span, armLen, nT: T.length, nC: rec.circ.length, nF: rec.fwd.length};
+  const r = {k, anchor, span, measSpan, armSrc: armWing ? 'wingspan' : 'measured', wing: useWing ? wing : null, armLen, nT: T.length, nC: rec.circ.length, nF: rec.fwd.length};
   // upper arm / forearm split from the elbow positions (T-pose + circles)
   const fr = [];
   for (const f of have(rec.tpose.concat(rec.circ), [11,13,15])) fr.push(len(sub(f[13], f[11])) / (len(sub(f[13], f[11])) + len(sub(f[15], f[13]))));
@@ -1016,22 +1020,32 @@ function calFrame(out, det, bases, Cs, now){
   const sgn = (j) => sm ? Math.sign(o[j][0] - sm[0]) || 1 : 1, deg = Math.PI/180;
   const geo = (d, j) => { if (!d) return null; const l = Math.max(1e-6, len(d)); return {l, elev: Math.asin(Math.min(1, Math.abs(d[1])/l))/deg, lat: d[0]*sgn(j)/l, fwd: -d[2]/l, ang: Math.atan2(d[1], d[0]*sgn(j))}; };
   const gL = geo(dL, 11), gR = geo(dR, 12), both = !!(gL && gR);
-  const g = {pose: poseOk, upright, shoulders: sh, arms: both, still, extra: true};
+  // The 3D wrists are the weakest part of the raw triangulation, so every step is GATED on the 2D pose in the unwrapped views (arm angles relative to the shoulders, in shoulder-width units); the 3D frames are only recorded.
+  const anchor = +$('cAnchor').value || S.shoulderCm;
+  const v2 = (s, w) => { const acc = [];
+    for (const i of [0,1]){ const P2 = det[i].pose; if (!P2) continue; const A = P2[s], B = P2[w], O2 = P2[s === 11 ? 12 : 11]; if (!A || !B || !O2 || (A.visibility ?? 1) < 0.3 || (B.visibility ?? 1) < 0.3) continue;
+      const sw = Math.max(1e-3, Math.abs(A.x - O2.x)), mx = (A.x + O2.x)/2, my = (A.y + O2.y)/2, sg = Math.sign(A.x - mx) || 1, dx = (B.x - A.x)*sg, dy = A.y - B.y;
+      acc.push({elev: Math.atan2(Math.abs(dy), Math.abs(dx))/deg, out: dx/sw, ang: Math.atan2(dy, dx), px: (B.x - mx)/sw*anchor, py: (my - B.y)/sw*anchor}); }
+    if (!acc.length) return null; const mean = k => acc.reduce((s,q) => s + q[k], 0)/acc.length; return {elev: mean('elev'), out: mean('out'), ang: acc[0].ang, px: mean('px'), py: mean('py'), n: acc.length}; };
+  const hL = v2(11, 15), hR = v2(12, 16), h2 = !!(hL && hR);
+  const g = {pose: poseOk, upright, shoulders: sh, arms: h2, still, extra: true};
   let cond = poseOk && upright && sh, label = '';
-  const stp = calib.step;
+  const stp = calib.step, fm = h => h ? h.elev.toFixed(0) + '° off level, ' + (h.out*100).toFixed(0) + '% out' : '-';
   if (stp === 0) { cond = cond && still; }
-  else if (stp === 1) { g.extra = both && gL.elev <= 22 && gR.elev <= 22 && gL.lat >= 0.75 && gR.lat >= 0.75; cond = cond && g.extra && still; label = 'arms level and straight out'; }
-  else if (stp === 2) { cond = cond && !!(gL || gR); g.extra = cond; label = 'both arms moving in big circles'; }
-  else if (stp === 3) { g.extra = both && gL.elev <= 30 && gR.elev <= 30 && Math.abs(dL[1])/gL.l <= 0.5 && gL.lat <= 0.85 && gR.lat <= 0.85 && dL[2] <= -3 && dR[2] <= -3; cond = cond && g.extra && still; label = 'arms straight forward at shoulder height'; }
+  else if (stp === 1) { g.extra = h2 && hL.elev <= 25 && hR.elev <= 25 && hL.out >= 0.9 && hR.out >= 0.9; cond = cond && g.extra && both && still; label = `arms level and straight out (L ${fm(hL)} · R ${fm(hR)})`; }
+  else if (stp === 2) { cond = cond && !!(hL || hR); g.extra = cond; label = 'both arms moving in big circles'; }
+  else if (stp === 3) { g.extra = h2 && hL.elev <= 35 && hR.elev <= 35 && hL.out <= 0.6 && hR.out <= 0.6; cond = cond && g.extra && both && still; label = `arms straight at the balls (L ${fm(hL)} · R ${fm(hR)})`; }
   g.label = label; calib.gate = g;
-  if (cond) calib.held += dt; else calib.held = Math.max(0, calib.held - 2*dt);
-  if (cond && P){ const rec = calib.rec[RECK[stp]]; if (rec.length < 500) rec.push(o);
+  const strict = cond, ch = calib.condHist || (calib.condHist = []); ch.push({t: now, ok: strict}); while (ch.length && now - ch[0].t > 800) ch.shift();
+  cond = ch.length >= 3 && ch.filter(q => q.ok).length / ch.length >= 0.6;           // tolerant gate: the tracker flickers, so a step counts while ~60% of the last 0.8 s passes
+  if (cond) calib.held += dt; else calib.held = Math.max(0, calib.held - dt);
+  if (strict && P){ const rec = calib.rec[RECK[stp]]; if (rec.length < 500) rec.push(o);
     if (stp <= 1) for (const i of [0,1]) { const d = det[i].pose && personDir(det[i].pose, bases[i], Math.tan(rad(viewFov())/2)); if (d && calib.aimAcc[i].length < 300) calib.aimAcc[i].push(d); } }
-  if (stp === 2 && cond){
-    for (const gg of [gL, gR]) if (gg) calib.bins.add(((Math.floor(((gg.ang + Math.PI) / (2*Math.PI)) * 12)) % 12 + 12) % 12);
+  if (stp === 2 && strict){
+    for (const gg of [hL, hR]) if (gg) calib.bins.add(((Math.floor(((gg.ang + Math.PI) / (2*Math.PI)) * 12)) % 12 + 12) % 12);
     const half = Math.tan(rad(viewFov())/2);
     for (const i of [0,1]) for (const j of [15,16]){ const l = det[i].pose && det[i].pose[j]; if (l && (l.visibility ?? 1) >= S.minVis){ const [lo, la] = lonLat(rayDir(bases[i], half, l.x, l.y)); const tr = calib.trace[i]; tr.push([lo, la]); if (tr.length > 600) tr.shift(); } }
-    if (sm) for (const [j, gg] of [[15,gL],[16,gR]]) if (gg){ calib.trail.push([o[j][0]-sm[0], o[j][1]-sm[1]]); if (calib.trail.length > 120) calib.trail.shift(); }
+    for (const gg of [hL, hR]) if (gg){ calib.trail.push([gg.px, gg.py]); if (calib.trail.length > 120) calib.trail.shift(); }
   }
   const need = CSTEPS[stp].need, tf = Math.min(1, calib.held / need), prog = stp === 2 ? Math.min(tf, calib.bins.size / 9) : tf;
   calib.prog = prog;
@@ -1039,9 +1053,9 @@ function calFrame(out, det, bases, Cs, now){
   else if (now - calib.stepT0 > 25000) calib.msg = 'Not getting a clean read: make sure the whole upper body is visible in both unwrapped views, and follow the guide.';
   else calib.msg = '';
 }
-function calNext(){ calib.step++; calib.held = 0; calib.prog = 0; calib.bins.clear(); calib.trail = []; calib.stepT0 = performance.now(); calib.msg = ''; if (calib.step > 3) calFinish(); }
+function calNext(){ calib.condHist = []; calib.step++; calib.held = 0; calib.prog = 0; calib.bins.clear(); calib.trail = []; calib.stepT0 = performance.now(); calib.msg = ''; if (calib.step > 3) calFinish(); }
 function calFinish(){
-  const anchor = +$('cAnchor').value || S.shoulderCm, r = calSolve(calib.rec, anchor);
+  const anchor = +$('cAnchor').value || S.shoulderCm, wing = +$('cWing').value || 0; S.wingspanCm = wing || S.wingspanCm; const r = calSolve(calib.rec, anchor, wing, S.handCm);
   calib.active = false;
   if (r.error){ calib.step = -2; calib.msg = r.error; return; }
   const aim = [0,1].map(i => { const a = calib.aimAcc[i]; if (a.length < 20) return null; let s = [0,0,0]; for (const v of a) s = add(s, v); return nrm(s); });
@@ -1053,8 +1067,8 @@ function calFinish(){
   aim_reset(); resetHist();
 }
 const aim_reset = () => { aim = [null,null]; lostN = [0,0]; };
-function calStart(){ calib.rec = {pos:[], tpose:[], circ:[], fwd:[]}; calib.bins.clear(); calib.trace = [[],[]]; calib.trail = []; calib.aimAcc = [[],[]]; calib.held = 0; calib.prog = 0; calib.last = 0; calib.speed = 99; calib.lastSM = null; calib.smHist = []; calib.step = 0; calib.active = true; calib.result = null; calib.msg = ''; calib.stepT0 = performance.now(); }
-function bcalOpen(){ calib.open = true; $('cal').hidden = false; $('cAnchor').value = S.shoulderCm; $('cLock').checked = !!S.calLock; $('cReq').checked = !!S.requireCal; if (!calib.active && calib.step === -1 && S.calib) { calib.result = S.calib; calib.step = 4; } calUI(); }
+function calStart(){ calib.rec = {pos:[], tpose:[], circ:[], fwd:[]}; calib.bins.clear(); calib.trace = [[],[]]; calib.trail = []; calib.aimAcc = [[],[]]; calib.held = 0; calib.prog = 0; calib.last = 0; calib.speed = 99; calib.lastSM = null; calib.smHist = []; calib.condHist = []; calib.step = 0; calib.active = true; calib.result = null; calib.msg = ''; calib.stepT0 = performance.now(); }
+function bcalOpen(){ calib.open = true; $('cal').hidden = false; $('cAnchor').value = S.shoulderCm; $('cWing').value = S.wingspanCm; $('cLock').checked = !!S.calLock; $('cReq').checked = !!S.requireCal; if (!calib.active && calib.step === -1 && S.calib) { calib.result = S.calib; calib.step = 4; } calUI(); }
 function calClose(){ calib.open = false; calib.active = false; $('cal').hidden = true; if (!calib.ok) calib.dismissed = true; calPill(); }
 function calPill(){ const e = $('pCal'); if (calib.ok && calib.result) { e.textContent = `body cal: ${calib.result.quality} (${calib.result.resid === null ? '?' : calib.result.resid.toFixed(1) + ' cm'})`; e.className = 'pill ' + (calib.result.quality === 'poor' ? 'warn' : 'ok'); }
   else if (calib.moved) { e.textContent = 'body cal: balls moved'; e.className = 'pill bad'; }
@@ -1070,7 +1084,7 @@ function calUI(){
   $('cGate').innerHTML = st >= 0 && st <= 3 ? pill(g.pose, 'pose in both views') + pill(g.upright, 'pose upright') + pill(g.shoulders, 'shoulders tracked') + (st >= 1 ? pill(g.arms, 'both arms visible') : '') + (g.label ? pill(g.extra, g.label) : '') + (st !== 2 ? pill(g.still, 'hold still') : '') : '';
   $('cStart').disabled = calib.active; $('cSkip').disabled = !calib.active; $('cMsg').textContent = calib.msg || '';
   const R = calib.result, f = (v, u, d=0) => v === null || v === undefined ? '-' : v.toFixed(d) + ' ' + u, tg = (v, ok) => v === null || v === undefined ? '<span class="tag warn">typed</span>' : `<span class="tag ok">${ok}</span>`;
-  $('rSpan').innerHTML = R ? f(R.span, 'cm') + tg(R.span, 'T-pose') : '-'; $('rArm').innerHTML = R ? f(R.armLen, 'cm') : '-';
+  $('rSpan').innerHTML = R ? f(R.span, 'cm') + `<span class="tag ok">${R.armSrc === 'wingspan' ? 'from wingspan' : 'T-pose'}</span>` + (R.armSrc === 'wingspan' && R.measSpan ? `<span class="tag warn">seen ${R.measSpan.toFixed(0)}</span>` : '') : '-'; $('rArm').innerHTML = R ? f(R.armLen, 'cm') : '-';
   $('rUA').innerHTML = R ? f(R.UA, 'cm', 1) + tg(R.UA, 'measured') : `${S.armUA} cm <span class="tag warn">typed</span>`; $('rFA').innerHTML = R ? f(R.FA, 'cm', 1) + tg(R.FA, 'measured') : `${S.armFA} cm <span class="tag warn">typed</span>`;
   $('rHand').innerHTML = R && R.hand ? f(R.hand, 'cm', 1) + tg(R.hand, 'measured') : `${S.handCm} cm <span class="tag warn">typed</span>`;
   $('rStr').innerHTML = R && R.stretch ? '×' + R.stretch.toFixed(2) + tg(R.stretch, 'step 4') : `×${S.depthStretch} <span class="tag warn">default</span>`;
@@ -1091,7 +1105,7 @@ function calDraw(){
   if (st === 2) { x.stroke(); x.beginPath(); x.arc(cx, cy, 60*PX*0.95, 0, 7); }
   if (st === 3) { x.moveTo(cx-20, cy); x.lineTo(cx-20, cy); x.moveTo(cx-8, cy+4); x.lineTo(cx-8, cy-6); }
   x.stroke(); x.setLineDash([]);
-  if (st === 2){ x.fillStyle = '#ff6bd6'; calib.trail.forEach(([a,b],i) => { x.globalAlpha = 0.1 + 0.6*i/calib.trail.length; x.beginPath(); x.arc(X(a*calib.kprov), Y(b*calib.kprov), 4, 0, 7); x.fill(); }); x.globalAlpha = 1; }
+  if (st === 2){ x.fillStyle = '#ff6bd6'; calib.trail.forEach(([a,b],i) => { x.globalAlpha = 0.1 + 0.6*i/calib.trail.length; x.beginPath(); x.arc(X(a), Y(b), 4, 0, 7); x.fill(); }); x.globalAlpha = 1; }
   const o = calib.live;
   if (o && o[11] && o[12]){
     const sm = midv(o[11], o[12]), k = calib.kprov, P = j => o[j] ? [X((o[j][0]-sm[0])*k), Y((o[j][1]-sm[1])*k)] : null;
