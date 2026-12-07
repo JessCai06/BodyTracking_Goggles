@@ -16,11 +16,19 @@
   .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px}
   .card h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:0 0 6px}
   #vidwrap{position:relative;line-height:0}
-  #vid{width:100%;background:#000;border-radius:4px;display:block}
+  #src{width:100%;background:#000;border-radius:4px;display:block}
+  #vid{position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
+  canvas.v{width:100%;aspect-ratio:1/1;background:#000;border-radius:4px;display:block}
+  canvas.p{width:100%;aspect-ratio:2/1;background:#000;border-radius:4px;display:block}
+  .fourgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}
+  .cap{display:flex;justify-content:space-between;color:var(--mut);font-size:12px;margin:0 0 3px}
+  .cap b{color:var(--fg);font-weight:600}
+  .crop{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+  .crop label{font-size:11px;color:var(--mut)}
   #ov{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
   .views{display:grid;grid-template-columns:1fr 1fr;gap:8px}
   .views canvas,#view3d{width:100%;background:#000;border-radius:4px;display:block}
-  #view3d{aspect-ratio:2/1;touch-action:none}
+  #view3d{touch-action:none}
   fieldset{border:1px solid var(--line);border-radius:6px;margin:0 0 8px;padding:6px 8px}
   legend{color:var(--acc);font-size:12px;padding:0 4px}
   .row{display:grid;grid-template-columns:118px 1fr 52px;gap:6px;align-items:center;margin:3px 0}
@@ -42,6 +50,35 @@
   #fsTxt{position:absolute;left:12px;top:max(12px,env(safe-area-inset-top));right:84px;font:600 15px/1.35 system-ui,sans-serif;color:#fff;text-shadow:0 1px 3px #000,0 0 6px #000;pointer-events:none;white-space:pre-line}
   #fsHint{position:absolute;left:12px;bottom:max(10px,env(safe-area-inset-bottom));font:13px system-ui,sans-serif;color:#cfd6dd;text-shadow:0 1px 3px #000;pointer-events:none}
   header .pill.hide{display:none}
+  #cal{position:fixed;inset:0;z-index:90;background:var(--bg);overflow:auto}
+  #cal[hidden]{display:none}
+  #cal .wrap{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;padding:12px;max-width:1280px;margin:auto}
+  @media(max-width:900px){#cal .wrap{grid-template-columns:1fr}}
+  #cal .top{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line)}
+  .csteps{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+  .cstep{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:#13161a}
+  .cstep b{display:block;font-size:13px} .cstep small{color:var(--mut)}
+  .cstep.done{border-color:#265a3a} .cstep.done b::before{content:"✓ ";color:var(--ok)}
+  .cstep.now{border-color:var(--acc);background:#10222d} .cstep.now b::before{content:"● ";color:var(--acc)}
+  .cbar{height:6px;border-radius:3px;background:#0d0f11;margin-top:6px;overflow:hidden} .cbar i{display:block;height:100%;background:var(--acc);width:0}
+  .cstep.done .cbar i{background:var(--ok)}
+  .cstage{position:relative;aspect-ratio:4/3;background:#0b0d10;border-radius:8px;overflow:hidden;border:1px solid var(--line)}
+  .cstage canvas{position:absolute;inset:0;width:100%;height:100%}
+  .ccount{position:absolute;right:16px;top:12px;text-align:right}
+  .ccount .n{font-size:64px;font-weight:700;line-height:1;color:var(--acc);font-variant-numeric:tabular-nums}
+  .ccount .l{color:var(--mut);font-size:12px}
+  .cinstr{position:absolute;left:16px;top:12px;max-width:55%}
+  .cinstr .t{font-size:22px;font-weight:700} .cinstr .s{color:#b9c1c9;margin-top:4px}
+  .cgate{position:absolute;left:16px;bottom:12px;display:flex;gap:6px;flex-wrap:wrap}
+  #cal table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+  #cal td{padding:4px 0;border-bottom:1px solid var(--line);font-size:13px} #cal td:last-child{text-align:right} #cal td.m{color:var(--mut)}
+  .tag{font-size:11px;padding:0 6px;border-radius:99px;border:1px solid var(--line);margin-left:6px;color:var(--mut)}
+  .tag.ok{color:var(--ok);border-color:#265a3a}.tag.warn{color:var(--warn,#ffd35c);border-color:#6a5a26}
+  .pill.warn{color:#ffd35c;border-color:#6a5a26}
+  .cqual{display:flex;align-items:center;gap:10px;margin-top:6px} .cqual .big{font-size:30px;font-weight:700}
+  .cmini{display:grid;grid-template-columns:1fr 1fr;gap:8px} .cmini canvas{width:100%;aspect-ratio:2/1;background:#0b0d10;border:1px solid var(--line);border-radius:6px}
+  #cal input[type=number]{width:90px}
+  #cal button[disabled]{opacity:.45;cursor:default}
 </style>
 </head>
 <body>
@@ -53,21 +90,49 @@
   <span class="pill" id="pPts">3D: -</span>
   <span class="pill" id="pRims">rims: -</span>
   <span class="pill" id="pMp">models: off</span>
+  <span class="pill" id="pDetWL">wide L: -</span>
+  <span class="pill" id="pDetWR">wide R: -</span>
+  <span class="pill" id="pInvL">inv L -</span>
+  <span class="pill" id="pInvR">inv R -</span>
+  <span class="pill" id="pCal">body cal: -</span>
+  <button id="bCal">Body calibration</button>
   <button class="primary" id="bFsH" style="margin-left:auto">⛶ Full-screen calibration</button>
 </header>
 <main>
   <div>
     <div class="card">
       <h2>Camera (balls are found automatically; drag a circle only to override for 8 s)</h2>
-      <div id="vidwrap"><video id="vid" playsinline muted loop></video><canvas id="ov"></canvas><button class="primary big" id="startBtn" hidden>Tap to start the rear camera</button></div>
+      <div id="vidwrap"><canvas id="src"></canvas><video id="vid" playsinline muted loop></video><canvas id="ov"></canvas><button class="primary big" id="startBtn" hidden>Tap to start the rear camera</button></div>
+    </div>
+    <div class="card" style="margin-top:12px" id="panoCard">
+      <h2>Stage 1 · Full-sphere panorama (360° × 180°, no pose model, for orientation)</h2>
+      <div class="hint">Centre = looking straight back at the wearer (through the camera). Left/right edges = straight ahead, hidden behind the ball (black). Gray = the other ball. <span style="color:#ffd35c">Yellow box</span> = the wide window of stage 2, <span style="color:#5be28a">green box</span> = the person-centred crop of stage 3, <span style="color:#ff6bd6">+</span> = where stage 3 is aimed. Dots = landmarks from stages 2 (cyan) and 3 (white).</div>
+      <div class="cap"><b>left ball</b><span id="pnL"></span></div><canvas class="p" id="pL"></canvas>
+      <div class="cap" style="margin-top:6px"><b>right ball</b><span id="pnR"></span></div><canvas class="p" id="pR"></canvas>
     </div>
     <div class="card" style="margin-top:12px">
-      <h2>Unwrapped views (left ball | right ball)</h2>
-      <div class="views"><canvas id="vL"></canvas><canvas id="vR"></canvas></div>
+      <h2>Stage 2 · Wide fixed view — clean, then with geometry</h2>
+      <div class="fourgrid">
+        <div><div class="cap"><b>left clean</b><span id="sL"></span></div><canvas class="v" id="wdL"></canvas></div>
+        <div><div class="cap"><b>right clean</b><span id="sR"></span></div><canvas class="v" id="wdR"></canvas></div>
+        <div><div class="cap"><b>left + geometry</b><span id="gL"></span></div><canvas class="v" id="woL"></canvas></div>
+        <div><div class="cap"><b>right + geometry</b><span id="gR"></span></div><canvas class="v" id="woR"></canvas></div>
+      </div>
     </div>
     <div class="card" style="margin-top:12px">
-      <h2>3D result (drag to orbit; grid = 0.5 m)</h2>
-      <canvas id="view3d" width="800" height="400"></canvas>
+      <h2>Stage 3 · Person-centred crop (what the pose models see and what is triangulated) — clean, then with geometry</h2>
+      <div class="fourgrid">
+        <div><div class="cap"><b>left clean</b><span id="tL"></span></div><canvas class="v" id="vL"></canvas></div>
+        <div><div class="cap"><b>right clean</b><span id="tR"></span></div><canvas class="v" id="vR"></canvas></div>
+        <div><div class="cap"><b>left + geometry</b><span id="hL"></span></div><canvas class="v" id="xL"></canvas></div>
+        <div><div class="cap"><b>right + geometry</b><span id="hR"></span></div><canvas class="v" id="xR"></canvas></div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <h2>Stage 4 · 3D (landmarks triangulated from the two balls; drag to orbit)</h2>
+      <div class="cap"><b id="t3a">-</b><span id="t3b"></span></div>
+      <canvas id="view3d" width="900" height="560" style="width:100%;background:#000;border-radius:4px;display:block;touch-action:none"></canvas>
+      <div class="hint">Axes: <span style="color:#f55">x right</span>, <span style="color:#5f5">y up</span>, <span style="color:#58f">z toward the wearer</span>; camera at the origin. Blue/orange circles = the two balls. Bone colour = ray gap (green &lt; 2 cm, yellow &lt; 4 cm, orange above). <span style="color:#5cf0ff">Cyan dots / dashed line</span> = hips rebuilt level and parallel to the shoulders (white dashed line), centred under them at your shoulders-to-hips distance; <span style="color:#ff6bd6">pink dots</span> = elbow / wrist placed at your exact bone length; grey dotted = torso midline. Legs are removed and the skeleton is scaled so the shoulders equal your measured width.</div>
     </div>
   </div>
   <div>
@@ -81,6 +146,16 @@
           <input type="file" id="file" accept="video/*" hidden>
         </div>
         <div class="hint">The rear camera starts by itself (allow the permission prompt). Hosted on GitHub Pages? OSC needs the receiver: set <b>Bridge URL</b> below to <code>wss://&lt;laptop-ip&gt;:8443/ws</code> (open that https address once first and accept the certificate).</div>
+      </fieldset>
+      <fieldset><legend>Crop (screen recordings have black bars; a live camera needs none)</legend>
+        <div class="crop">
+          <div><label>x</label><input type="number" id="cx" step="1"></div><div><label>y</label><input type="number" id="cy" step="1"></div>
+          <div><label>w</label><input type="number" id="cw" step="1"></div><div><label>h</label><input type="number" id="ch" step="1"></div>
+        </div>
+        <div class="btns"><button id="bAuto">Auto-crop</button><button id="bFull">No crop</button></div>
+      </fieldset>
+      <fieldset><legend>Tools</legend>
+        <div class="btns"><button id="bDefault">Reload raw-test-3</button><button id="bAim">Reset stage-3 aim</button><button id="bStats">Reset counters</button><button id="bShot">Save PNG of views</button></div>
       </fieldset>
       <div id="auto"></div>
       <fieldset><legend>Calibration (automatic)</legend>
@@ -97,6 +172,71 @@
     <div class="card" style="margin-top:12px"><h2>Log</h2><div id="log"></div></div>
   </div>
 </main>
+
+<div id="cal" hidden>
+  <div class="top"><b>Body calibration</b><span class="pill" id="cPill">not started</span><span style="flex:1"></span><button id="cClose">Close</button></div>
+  <div class="wrap">
+    <div>
+      <div class="csteps" id="cSteps"></div>
+      <div class="card">
+        <h2>What the calibration sees</h2>
+        <div class="cstage">
+          <canvas id="cStage" width="800" height="600"></canvas>
+          <div class="cinstr"><div class="t" id="cTitle"></div><div class="s" id="cText"></div></div>
+          <div class="ccount"><div class="n" id="cCount">-</div><div class="l" id="cCountL"></div></div>
+          <div class="cgate" id="cGate"></div>
+        </div>
+        <div class="btns">
+          <button class="primary" id="cStart">Start calibration</button>
+          <button id="cSkip">Skip this step</button>
+          <button id="cRedo">Redo all</button>
+          <button id="cTyped" style="margin-left:auto">Use typed measurements instead</button>
+        </div>
+        <div class="hint" id="cMsg"></div>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <h2>Arm-circle coverage (where each wrist went, in each ball's panorama)</h2>
+        <div class="cmini"><canvas id="cvL" width="400" height="200"></canvas><canvas id="cvR" width="400" height="200"></canvas></div>
+      </div>
+    </div>
+    <div>
+      <div class="card">
+        <h2>Measured body</h2>
+        <table>
+          <tr><td class="m">Shoulder width (your reference, edit if you know it)</td><td><input type="number" id="cAnchor" step="0.5"> cm</td></tr>
+          <tr><td class="m">Arm span (wrist to wrist)</td><td id="rSpan">-</td></tr>
+          <tr><td class="m">Arm length</td><td id="rArm">-</td></tr>
+          <tr><td class="m">Upper arm</td><td id="rUA">-</td></tr>
+          <tr><td class="m">Forearm</td><td id="rFA">-</td></tr>
+          <tr><td class="m">Hand (wrist to fingers)</td><td id="rHand">-</td></tr>
+          <tr><td class="m">Reach forward (depth stretch)</td><td id="rStr">-</td></tr>
+          <tr><td class="m">Torso (shoulder to hip)</td><td id="rTor">-</td></tr>
+        </table>
+        <div class="hint">Shoulder width and arm span differ from person to person, so only the shoulder width is a reference: everything else is measured. Values show "typed" until a step measures them.</div>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <h2>Fit quality</h2>
+        <div class="cqual"><div class="big" id="qBig">-</div><div><div id="qTxt">not fitted yet</div><div class="hint" style="margin:0" id="qSub">Appears after the last step.</div></div></div>
+        <table style="margin-top:8px">
+          <tr><td class="m">Scale (sideways)</td><td id="qK">-</td></tr>
+          <tr><td class="m">Depth stretch</td><td id="qS">-</td></tr>
+          <tr><td class="m">Arm-length residual</td><td id="qR">-</td></tr>
+          <tr><td class="m">Frames used (T / circles / forward)</td><td id="qN">-</td></tr>
+        </table>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <h2>Session</h2>
+        <table>
+          <tr><td class="m">Saved calibration</td><td id="sSaved">none</td></tr>
+          <tr><td class="m">Balls moved since</td><td id="sMoved">-</td></tr>
+        </table>
+        <div class="row chk" style="grid-template-columns:1fr 24px;margin-top:6px"><label for="cLock">Use the calibrated scale in 3D</label><input type="checkbox" id="cLock"></div>
+        <div class="row chk" style="grid-template-columns:1fr 24px"><label for="cReq">Require it when the balls move / first use</label><input type="checkbox" id="cReq"></div>
+        <div class="hint">Until it is done (or you press "use typed measurements"), the body 3D is not sent over OSC.</div>
+      </div>
+    </div>
+  </div>
+</div>
 
 <div id="fs" hidden>
   <canvas id="fsc"></canvas>
@@ -118,7 +258,7 @@ const SCHEMA = [
   {k:'poseModel', l:'Body model', t:'select', opts:['lite','full','heavy'], def:'full'},
   {k:'minConf', l:'Min detect conf', t:'range', min:0.1, max:0.95, step:0.05, def:0.3},
   {k:'minVis', l:'Min joint vis.', t:'range', min:0.1, max:0.95, step:0.05, def:0.5},
-  {k:'maxGap', l:'Max ray gap cm', t:'range', min:0.5, max:15, step:0.5, def:3},
+  {k:'maxGap', l:'Max ray gap cm', t:'range', min:0.5, max:20, step:0.5, def:10},
   {k:'maxDist', l:'Max distance cm', t:'range', min:50, max:1000, step:10, def:250},
   {g:'Unwrapped view (what the models see)'},
   {k:'viewSize', l:'View size px', t:'range', min:256, max:1024, step:64, def:512},
@@ -135,10 +275,42 @@ const SCHEMA = [
   {k:'lvDown', l:'Level view: body below lens cm', t:'range', min:0, max:80, step:1, def:25},
   {k:'lvBack', l:'Level view: body behind lens cm', t:'range', min:-20, max:60, step:1, def:12},
   {k:'maskOther', l:'Hide the other ball in each view', t:'check', def:true},
+  {g:'Steered person crop (replaces the level view when on)'},
+  {k:'steer', l:'Steer crop onto the person', t:'check', def:true},
+  {k:'steerFov', l:'Crop field of view °', t:'range', min:50, max:140, step:1, def:100},
+  {k:'steerFollow', l:'Follow the person', t:'check', def:true},
+  {k:'steerSmooth', l:'Follow smoothing', t:'range', min:0.05, max:1, step:0.05, def:0.5},
+  {k:'steerLost', l:'Frames lost before re-centre', t:'range', min:2, max:90, step:1, def:15},
+  {k:'rejectInv', l:'Reject inverted poses (face below shoulders)', t:'check', def:true},
+  {k:'headMargin', l:'Head above shoulders by (view fraction)', t:'range', min:0, max:0.2, step:0.005, def:0.02},
+  {k:'showPano', l:'Show panorama of each ball', t:'check', def:true},
+  {k:'runWide', l:'Run stage 2 (wide view, display only)', t:'check', def:true},
+  {k:'showSkel', l:'Skeleton lines', t:'check', def:true},
+  {k:'showAll33', l:'All 33 landmarks', t:'check', def:true},
+  {k:'showGrid', l:'Angle grid (15°)', t:'check', def:false},
+  {k:'showCross', l:'View centre cross', t:'check', def:false},
+  {g:'3D body refinement (measured body)'},
+  {k:'requireCal', l:'Require body calibration', t:'check', def:true},
+  {k:'calLock', l:'Use calibrated scale', t:'check', def:true},
+  {k:'refine', l:'Refine 3D with body measurements', t:'check', def:true},
+  {k:'shoulderCm', l:'Shoulder width cm', t:'num', def:46},
+  {k:'scaleToShoulder', l:'Scale skeleton to shoulder width', t:'check', def:true},
+  {k:'dropLegs', l:'Delete leg data', t:'check', def:true},
+  {k:'levelHips', l:'Rebuild level hips', t:'check', def:true},
+  {k:'hipRatio', l:'Hip width / shoulder width', t:'range', min:0.4, max:1, step:0.01, def:0.8},
+  {k:'torsoCm', l:'Shoulders to hips cm', t:'num', def:50},
+  {k:'maxLean', l:'Max torso lean °', t:'range', min:0, max:90, step:1, def:30},
+  {k:'smooth3d', l:'3D smoothing (0 = off)', t:'range', min:0, max:0.95, step:0.05, def:0.7},
+  {k:'depthStretch', l:'Depth stretch', t:'range', min:0.5, max:4, step:0.1, def:1},
+  {k:'fixArms', l:'Fix arm bone lengths', t:'check', def:true},
+  {k:'armUA', l:'Upper arm cm', t:'num', def:25},
+  {k:'armFA', l:'Forearm cm', t:'num', def:22},
+  {k:'handCm', l:'Max hand length cm', t:'num', def:14},
   {g:'Calibration'},
   {k:'ballMm', l:'Ball diameter mm', t:'num', def:80},
   {k:'f35', l:'Focal len (35mm eq)', t:'range', min:12, max:60, step:0.5, def:30},
   {k:'autoCal', l:'Auto ball tracking', t:'check', def:true},
+  {k:'rigLock', l:'Freeze balls after lock', t:'check', def:true},
   {k:'rigUp', l:'Head direction in image', t:'select', opts:['auto','up','left','right','down'], def:'auto'},
   {k:'calEngine', l:'Ball finder', t:'select', opts:['auto','browser','receiver'], def:'auto'},
   {k:'autoRate', l:'Auto rate Hz', t:'range', min:1, max:10, step:1, def:5},
@@ -150,8 +322,8 @@ const SCHEMA = [
   {k:'wsUrl', l:'Bridge URL', t:'text', def:''},
 ];
 const DEF_CAL = {L:{cx:0.322, cy:0.158, r:0.194}, R:{cx:0.739, cy:0.157, r:0.181}}; // fractions of frame width
-const BUILD = '12-05a';
-const STORE = 'mecap.v2';
+const BUILD = '12-06a';
+const STORE = 'mecap.v6';
 let S = {}, CAL = JSON.parse(JSON.stringify(DEF_CAL));
 try { const j = JSON.parse(localStorage.getItem(STORE) || '{}'); S = j.S || {}; if (j.CAL) CAL = j.CAL; } catch(e){}
 for (const f of SCHEMA) if (f.k && S[f.k] === undefined) S[f.k] = f.def;
@@ -226,7 +398,7 @@ function sphereFrame(C){ const fwd = mul(nrm(C),-1); let up=RIGU; up = nrm(sub(u
 // Headset (phone + cardboard) as an ellipse in the sphere's own longitude/latitude, measured on this rig: [lon0, lat0, half-width, half-height] in degrees
 const MASK_BASE = [[-2.5, 1.0, 38, 24], [-24, 1.5, 38, 25]];
 function maskParams(i){ const m = MASK_BASE[i], k = S.maskScale; return [rad(m[0] + S.maskDx), rad(m[1] + S.maskDy), rad(m[2]*k), rad(m[3]*k)]; }
-const viewFov = () => S.levelView ? S.lvFov : S.fov;
+const viewFov = () => S.steer ? S.steerFov : S.levelView ? S.lvFov : S.fov;
 // Level shared view: both balls render a camera that looks straight back (same orientation for both, verticals stay vertical, so the two views are a rectified pair).
 // The image window is slid (off-axis) toward where the body is, so the body is centred without tilting the camera.
 function levelBasis(C){
@@ -255,12 +427,43 @@ function triangulate(r1, r2){
   const q1=add(r1.o,mul(r1.v,s)), q2=add(r2.o,mul(r2.v,t)); return {p: mul(add(q1,q2),.5), gap: len(sub(q1,q2))};
 }
 
+/* cropped source: every stage (ball finder, WebGL texture, preview) reads this canvas, never the raw video */
+const srcC = $('src'), srcX = srcC.getContext('2d', {willReadFrequently:true});
+let crop = {x:0, y:0, w:0, h:0};
+function applyCrop(c){
+  crop = {x:Math.max(0,Math.round(c.x)), y:Math.max(0,Math.round(c.y)), w:Math.round(c.w), h:Math.round(c.h)};
+  crop.w = Math.min(crop.w, video.videoWidth - crop.x); crop.h = Math.min(crop.h, video.videoHeight - crop.y);
+  for (const [id,k] of [['cx','x'],['cy','y'],['cw','w'],['ch','h']]) $(id).value = crop[k];
+  VW = srcC.width = crop.w; VH = srcC.height = crop.h; LN = Math.max(VW, VH); $('ov').width = VW; $('ov').height = VH; resetCal(); drawSrc(); geoInfo();
+}
+for (const id of ['cx','cy','cw','ch']) $(id).addEventListener('change', () => applyCrop({x:+$('cx').value, y:+$('cy').value, w:+$('cw').value, h:+$('ch').value}));
+function drawSrc(){ if (srcC.width) try { srcX.drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, crop.w, crop.h); } catch(e){} }
+function autoCrop(){                      // black bars: per-row / per-column MEDIAN brightness, so sparse white UI text does not count as image
+  const W = video.videoWidth, H = video.videoHeight, s = 0.25, w = Math.round(W*s), h = Math.round(H*s);
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', {willReadFrequently:true}); x.drawImage(video, 0, 0, w, h);
+  const d = x.getImageData(0,0,w,h).data, lum = (i,j) => { const k = (j*w+i)*4; return Math.max(d[k], d[k+1], d[k+2]); };
+  const med = a => { a.sort((p,q)=>p-q); return a[a.length>>1]; };
+  const rows = [], cols = [];
+  for (let j=0;j<h;j++){ const a=[]; for (let i=0;i<w;i++) a.push(lum(i,j)); rows.push(med(a)); }
+  const run = v => { let best=[0,0], st=-1; v.forEach((m,i)=>{ if (m>6){ if (st<0) st=i; if (i-st > best[1]-best[0]) best=[st,i]; } else st=-1; }); return best; };
+  const [y0,y1] = run(rows);
+  for (let i=0;i<w;i++){ const a=[]; for (let j=y0;j<=y1;j++) a.push(lum(i,j)); cols.push(med(a)); } const [x0,x1] = run(cols);
+  const inset = 4;
+  if (x1 - x0 < 20/s || y1 - y0 < 20/s) return false;
+  applyCrop({x:(x0/s)+inset, y:(y0/s)+inset, w:((x1-x0+1)/s)-2*inset, h:((y1-y0+1)/s)-2*inset});
+  log(`auto-crop ${crop.x},${crop.y} ${crop.w}x${crop.h} of ${W}x${H}`); return true;
+}
+$('bAuto').onclick = () => video.videoWidth && autoCrop();
+$('bFull').onclick = () => video.videoWidth && applyCrop({x:0,y:0,w:video.videoWidth,h:video.videoHeight});
+
 /* ---------------------------------------------------------------- WebGL unwrap */
 const gl = document.createElement('canvas').getContext('webgl', {preserveDrawingBuffer:false, antialias:false});
 const VS = `attribute vec2 a; varying vec2 vUv; void main(){ vUv=a*.5+.5; gl_Position=vec4(a,0.,1.); }`;
-const FS = `precision highp float; varying vec2 vUv; uniform sampler2D uTex; uniform vec2 uRes, uC0, uOff; uniform float uF, uR, uHalf; uniform vec4 uOther;
+const FS = `precision highp float; varying vec2 vUv; uniform sampler2D uTex; uniform vec2 uRes, uC0, uOff; uniform float uF, uR, uHalf, uMode; uniform vec4 uOther;
 uniform vec3 uC, uLook, uRight, uUp, uSFwd, uSUp, uSRight; uniform vec4 uMask; uniform float uMaskOn;
- void main(){ vec2 t=(vUv*2.-1.)*uHalf+uOff; vec3 v=normalize(uLook+t.x*uRight+t.y*uUp);
+ void main(){ vec3 v;
+  if (uMode>0.5) { float lon=(vUv.x*2.-1.)*3.14159265, lat=(vUv.y*2.-1.)*1.5707963; v=normalize(cos(lat)*sin(lon)*uRight+sin(lat)*uUp+cos(lat)*cos(lon)*uLook); }
+  else { vec2 t=(vUv*2.-1.)*uHalf+uOff; v=normalize(uLook+t.x*uRight+t.y*uUp); }
   vec3 cn=normalize(uC), d=cn, p=uC, n=vec3(0.);
   for(int i=0;i<12;i++){ n=normalize(v-d); p=uC+uR*n; d=normalize(p); }
   if (dot(v,cn)>0.9902 || dot(n,d)>=0.0 || p.z<=0.) { gl_FragColor=vec4(0.,0.,0.,1.); return; }
@@ -276,19 +479,42 @@ function initGL(){
   prog=gl.createProgram(); gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS)); gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS)); gl.linkProgram(prog); gl.useProgram(prog);
   const buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
   const loc=gl.getAttribLocation(prog,'a'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
-  for (const n of ['uTex','uRes','uC0','uF','uR','uHalf','uC','uLook','uRight','uUp','uSFwd','uSUp','uSRight','uMask','uMaskOn','uOff','uOther']) uni[n]=gl.getUniformLocation(prog,n);
+  for (const n of ['uTex','uRes','uC0','uF','uR','uHalf','uMode','uC','uLook','uRight','uUp','uSFwd','uSUp','uSRight','uMask','uMaskOn','uOff','uOther']) uni[n]=gl.getUniformLocation(prog,n);
   tex=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,tex);
   for (const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,k,v);
 }
 const vL=$('vL'), vR=$('vR'), cL=vL.getContext('2d'), cR=vR.getContext('2d');
+// ---- steering (person-centred crop): aim = unit direction (camera frame) each ball's virtual camera looks along
+let aim = [null,null], lostN = [0,0];
+const bodyPoint = () => add(add(mul(rigRight(), S.lvRight), mul(RIGU, -S.lvDown)), [0,0,-S.lvBack]);
+const defaultAim = (C, i) => (S.calib && S.calib.aim && S.calib.aim[i] && calib.ok) ? S.calib.aim[i] : nrm(sub(bodyPoint(), C));
+const aimFor = (i, C) => aim[i] || (aim[i] = defaultAim(C, i));
+function steerBasis(look){ let up = sub(RIGU, mul(look, dot(RIGU, look))); if (len(up) < 1e-3) up = [0,0,1]; up = nrm(up); const vR = cross(look, up), vU = cross(vR, look); return {look, vR, vU}; }
+function panoBasis(){ const look=[0,0,-1], up=RIGU, vR=cross(look, up), vU=cross(vR, look); return {look, vR, vU}; }
+const rayDir = (b, half, nx, ny) => nrm(add(add(b.look, mul(b.vR, (nx*2-1)*half + (b.uo||0))), mul(b.vU, -(ny*2-1)*half + (b.wo||0))));
+const lonLat = v => { const pb = panoBasis(); return [Math.atan2(dot(v,pb.vR), dot(v,pb.look)), Math.asin(Math.max(-1,Math.min(1,dot(v,pb.vU))))]; };
+function personDir(det, b, half){          // torso only: face points would pull the crop onto the headset
+  const vis = l => l.visibility ?? 1; const ids = [11,12,23,24,13,14].filter(j => vis(det[j]) >= S.minVis);
+  if (ids.length < 2) return null;
+  let s = [0,0,0]; for (const j of ids) s = add(s, rayDir(b, half, det[j].x, det[j].y)); return nrm(s);
+}
+// The head (landmarks 0-8) must sit above the shoulder midpoint in the upright view. 'ok' | 'bad' | 'na'
+function headCheck(d){
+  const vis = l => l.visibility ?? 1, avg = ids => { const p = ids.map(j => d[j]).filter(l => vis(l) >= S.minVis); return p.length ? p.reduce((s,l)=>s+l.y,0)/p.length : null; };
+  const head = avg([0,1,2,3,4,5,6,7,8]), sh = avg([11,12]); if (head === null || sh === null) return 'na';
+  return sh - head >= S.headMargin ? 'ok' : 'bad';
+}
+const invStats = {n:[0,0], chk:[0,0], bad:[0,0]}, lastCheck = ['na','na'], wStats = {n:[0,0], hit:[0,0], chk:[0,0], bad:[0,0]}, wCheck = ['na','na'];
+let lastWideBases = [null,null];
 function renderViews(CL, CR){
   const s = S.viewSize; if (gl.canvas.width !== 2*s || gl.canvas.height !== s){ gl.canvas.width = 2*s; gl.canvas.height = s; vL.width = vR.width = s; vL.height = vR.height = s; }
-  gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,video);
+  gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,srcC);
   gl.uniform1i(uni.uTex,0); gl.uniform2f(uni.uRes,VW,VH); gl.uniform2f(uni.uC0,VW/2,VH/2); gl.uniform1f(uni.uF,focalPx()); gl.uniform1f(uni.uR,S.ballMm/20); gl.uniform1f(uni.uHalf,Math.tan(rad(viewFov())/2));
   updateRig(); const swapMask = dot(CL, rigRight()) > dot(CR, rigRight());     // the mask was measured with the wearer's left ball first
   const out = [];
   [[CL,0],[CR,1]].forEach(([C,i]) => {
-    const b = viewBasis(C, S.yaw, S.pitch); out.push(b);
+    const b = S.steer ? steerBasis(aimFor(i, C)) : viewBasis(C, S.yaw, S.pitch); out.push(b);
+    gl.uniform1f(uni.uMode, 0); gl.uniform1f(uni.uHalf, Math.tan(rad(viewFov())/2));
     gl.uniform2f(uni.uOff, b.uo||0, b.wo||0);
     { const Co = i ? CL : CR, dv = sub(Co, C), dist = len(dv), dl = Math.asin(Math.min(1, (S.ballMm/20)/dist)) + rad(4); const nd = mul(dv, 1/dist);
       gl.uniform4f(uni.uOther, nd[0], nd[1], nd[2], S.maskOther ? Math.cos(dl) : 2); }
@@ -298,6 +524,29 @@ function renderViews(CL, CR){
     gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
   });
   cL.drawImage(gl.canvas,0,0,s,s,0,0,s,s); cR.drawImage(gl.canvas,s,0,s,s,0,0,s,s);
+  if (S.runWide){                                                 // stage 2: the fixed wide window, display + detection only
+    const wh = Math.tan(rad(S.levelView ? S.lvFov : S.fov)/2); gl.uniform1f(uni.uMode, 0); gl.uniform1f(uni.uHalf, wh);
+    [[CL,0],[CR,1]].forEach(([C,i]) => {
+      const b = viewBasis(C, S.yaw, S.pitch); lastWideBases[i] = b; gl.uniform2f(uni.uOff, b.uo||0, b.wo||0);
+      const Co = i ? CL : CR, dv = sub(Co, C), dist = len(dv), dl = Math.asin(Math.min(1, (S.ballMm/20)/dist)) + rad(4), nd = mul(dv, 1/dist); gl.uniform4f(uni.uOther, nd[0], nd[1], nd[2], S.maskOther ? Math.cos(dl) : 2);
+      const sf = sphereFrame(C); gl.uniform3fv(uni.uSFwd, sf.fwd); gl.uniform3fv(uni.uSUp, sf.up); gl.uniform3fv(uni.uSRight, sf.right);
+      gl.uniform1f(uni.uMaskOn, S.maskOn ? 1 : 0); gl.uniform4fv(uni.uMask, maskParams(swapMask ? 1-i : i));
+      gl.viewport(i*s,0,s,s); gl.uniform3fv(uni.uC,C); gl.uniform3fv(uni.uLook,b.look); gl.uniform3fv(uni.uRight,b.vR); gl.uniform3fv(uni.uUp,b.vU);
+      gl.drawArrays(gl.TRIANGLE_STRIP,0,4); });
+    for (const i of [0,1]){ const cv = $(i ? 'wdR' : 'wdL'); if (cv.width !== s || cv.height !== s){ cv.width = s; cv.height = s; } cv.getContext('2d').drawImage(gl.canvas, i*s, 0, s, s, 0, 0, s, s); }
+  }
+  if (S.showPano){                                                // equirectangular panorama of each ball (2:1), centre = looking back at the wearer
+    const pw = 2*s, ph = s, pb = panoBasis(); gl.uniform1f(uni.uMode, 1); gl.uniform2f(uni.uOff, 0, 0);
+    for (const i of [0,1]){ const C = i ? CR : CL, Co = i ? CL : CR, dv = sub(Co, C), dist = len(dv), dl = Math.asin(Math.min(1, (S.ballMm/20)/dist)) + rad(4), nd = mul(dv, 1/dist);
+      gl.uniform4f(uni.uOther, nd[0], nd[1], nd[2], S.maskOther ? Math.cos(dl) : 2);
+      const sf = sphereFrame(C); gl.uniform3fv(uni.uSFwd, sf.fwd); gl.uniform3fv(uni.uSUp, sf.up); gl.uniform3fv(uni.uSRight, sf.right);
+      gl.uniform1f(uni.uMaskOn, S.maskOn ? 1 : 0); gl.uniform4fv(uni.uMask, maskParams(swapMask ? 1-i : i));
+      gl.viewport(0, 0, pw, ph); gl.uniform3fv(uni.uC, C); gl.uniform3fv(uni.uLook, pb.look); gl.uniform3fv(uni.uRight, pb.vR); gl.uniform3fv(uni.uUp, pb.vU);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      const cv = $(i ? 'pR' : 'pL'); if (cv.width !== pw/2 || cv.height !== ph/2){ cv.width = pw/2; cv.height = ph/2; }
+      cv.getContext('2d').drawImage(gl.canvas, 0, 0, pw, ph, 0, 0, pw/2, ph/2); }
+    gl.uniform1f(uni.uMode, 0);
+  }
   return out;
 }
 
@@ -439,7 +688,7 @@ const bfTracker = {
   reset(){ if (bfWorker) bfWorker.postMessage({type:'reset'}); },
   update(){
     bfStart(); if (!bfWorker) return Promise.resolve({ok:false, state:'error'});
-    const s = BF_LONG / Math.max(VW, VH), w = Math.round(VW*s), h = Math.round(VH*s); bfCanvas.width = w; bfCanvas.height = h; bfCtx.drawImage(video, 0, 0, w, h);
+    const s = BF_LONG / Math.max(VW, VH), w = Math.round(VW*s), h = Math.round(VH*s); bfCanvas.width = w; bfCanvas.height = h; bfCtx.drawImage(srcC, 0, 0, w, h);
     const d = bfCtx.getImageData(0, 0, w, h).data, gray = new Uint8Array(w*h); for (let i=0,j=0;i<gray.length;i++,j+=4) gray[i] = (77*d[j] + 150*d[j+1] + 29*d[j+2]) >> 8;
     return new Promise(res => { bfWaiter = res; bfWorker.postMessage({type:'frame', w, h, gray, prior:bfPrior()}, [gray.buffer]); });
   }};
@@ -451,24 +700,25 @@ const MODEL = {
   hands: () => 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
   face: () => 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
 };
-let vision = null, mpMod = null; const LM = {pose:[null,null], hands:[null,null], face:[null,null]}, LMkey = {};
+let vision = null, mpMod = null; const LM = {pose:[null,null], hands:[null,null], face:[null,null], wide:[null,null]}, LMkey = {}; let conns = null;
+const POSE_IMAGE = new URLSearchParams(location.search).get('stateless') === '1';   // detect every frame from scratch instead of tracking (tracking can lock onto the wrong thing)
 async function ensureModels(){
   const want = [];
-  if (S.body) want.push(['pose', S.poseModel]); if (S.hands) want.push(['hands','']); if (S.face) want.push(['face','']);
-  for (const kind of ['pose','hands','face']){ const w = want.find(x=>x[0]===kind), key = w ? w[1] || 'on' : null;
+  if (S.body) want.push(['pose', S.poseModel]); if (S.body && S.runWide) want.push(['wide', S.poseModel]); if (S.hands) want.push(['hands','']); if (S.face) want.push(['face','']);
+  for (const kind of ['pose','hands','face','wide']){ const w = want.find(x=>x[0]===kind), key = w ? w[1] || 'on' : null;
     if (LMkey[kind] === key) continue;
     for (const i of [0,1]) { try { LM[kind][i]?.close(); } catch(e){} LM[kind][i] = null; }
     LMkey[kind] = key; if (!w) continue;
     try {
-      if (!mpMod){ mpMod = await import(`${MP_BASE}/vision_bundle.mjs`); vision = await mpMod.FilesetResolver.forVisionTasks(`${MP_BASE}/wasm`); }
+      if (!mpMod){ mpMod = await import(`${MP_BASE}/vision_bundle.mjs`); vision = await mpMod.FilesetResolver.forVisionTasks(`${MP_BASE}/wasm`); conns = mpMod.PoseLandmarker.POSE_CONNECTIONS; }
       for (const i of [0,1]) {
         const mk = async delegate => {
-          const base = {modelAssetPath: MODEL[kind](w[1]), delegate};
-          if (kind==='pose') return mpMod.PoseLandmarker.createFromOptions(vision,{baseOptions:base,runningMode:'VIDEO',numPoses:1,minPoseDetectionConfidence:S.minConf,minPosePresenceConfidence:S.minConf,minTrackingConfidence:S.minConf});
+          const base = {modelAssetPath: MODEL[kind==='wide'?'pose':kind](w[1]), delegate};
+          if (kind==='pose'||kind==='wide') return mpMod.PoseLandmarker.createFromOptions(vision,{baseOptions:base,runningMode:POSE_IMAGE?'IMAGE':'VIDEO',numPoses:1,minPoseDetectionConfidence:S.minConf,minPosePresenceConfidence:S.minConf,minTrackingConfidence:S.minConf});
           if (kind==='hands') return mpMod.HandLandmarker.createFromOptions(vision,{baseOptions:base,runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:S.minConf,minHandPresenceConfidence:S.minConf,minTrackingConfidence:S.minConf});
           return mpMod.FaceLandmarker.createFromOptions(vision,{baseOptions:base,runningMode:'VIDEO',numFaces:1,minFaceDetectionConfidence:S.minConf,minFacePresenceConfidence:S.minConf,minTrackingConfidence:S.minConf});
         };
-        try { LM[kind][i] = await mk('GPU'); } catch(e){ LM[kind][i] = await mk('CPU'); }
+        if (new URLSearchParams(location.search).get('cpu')) LM[kind][i] = await mk('CPU'); else try { LM[kind][i] = await mk('GPU'); } catch(e){ LM[kind][i] = await mk('CPU'); }
       }
       log(`${kind} model ready`);
     } catch(e){ log(`${kind} model failed: ${e.message || e}`); LMkey[kind] = 'failed'; }
@@ -493,15 +743,126 @@ function triSet(PL, PR, bases, CL, CR, size){
     const t = triangulate({...pixelRay(CL,bases[0],a.x,a.y,size)}, {...pixelRay(CR,bases[1],b.x,b.y,size)});
     if(!t||t.gap>S.maxGap||len(t.p)>S.maxDist) return null; return {p:t.p, gap:t.gap, c:Math.min(a.c,b.c), x:(a.x+b.x)/2, y:(a.y+b.y)/2}; });
 }
+const hist = {sh:[], ua:[], fa:[], hipw:[]};
+const sm3 = {prev:[], age:[]}; let armDir = {}, armAge = {};
+const resetHist = () => { for (const k in hist) hist[k] = []; sm3.prev = []; sm3.age = []; armDir = {}; armAge = {}; };
+// Adaptive smoothing per joint (small jitter is damped strongly, real movement follows quickly) and a short hold (4 frames) for a joint that flickers out.
+function smooth3d(P){
+  const s = S.smooth3d, aMin = 0.05 + 0.5*(1-s), aMax = 0.9;
+  for (let j = 0; j < P.length; j++){
+    if (j >= 13 && j <= 22) continue;
+    const prev = sm3.prev[j];
+    if (P[j]){ let p = P[j].p;
+      if (s > 0 && prev && (sm3.age[j] || 0) <= 8){ const d = len(sub(p, prev)), a = aMin + (aMax-aMin)*d/(d+12); p = add(prev, mul(sub(p, prev), a)); }
+      sm3.prev[j] = p; sm3.age[j] = 0; P[j].p = p; }
+    else if (s > 0 && prev && ++sm3.age[j] <= 4) P[j] = {p: prev.slice(), gap: 3, adj: null, held: true};
+  }
+}
+const med = a => { const b = a.slice().sort((x,y)=>x-y); return b[b.length>>1]; };
+const pushH = (arr, v, n=90) => { arr.push(v); if (arr.length > n) arr.shift(); };
+function refine3d(raw, rays){
+  const P = raw.map(q => q ? {p:q.p.slice(), gap:q.gap, adj:null} : null), info = {k:1, arms:0, hips:false, lean:0, torso:0};
+  if (S.dropLegs) for (let j = 25; j <= 32; j++) P[j] = null;                    // knees, ankles, heels, foot points: too noisy to use, never sent to 3D
+  let kS = 1, cS = null;
+  // 1. scale
+  if (P[11] && P[12] && P[11].gap < 6 && P[12].gap < 6) pushH(hist.sh, len(sub(P[11].p, P[12].p)));
+  const lockK = S.calLock && S.calK > 0 && calib.ok;
+  if (S.scaleToShoulder && (hist.sh.length >= 3 || lockK)){ const k = lockK ? S.calK : Math.max(0.4, Math.min(5, S.shoulderCm / med(hist.sh))); info.k = k; kS = k; for (const q of P) if (q){ q.p = mul(q.p, k); q.gap *= k; } }
+  const Wst = S.scaleToShoulder ? S.shoulderCm : (hist.sh.length ? med(hist.sh) : 40);
+  const guard = (v, fb) => { const l = len(v); return l > 1e-6 ? mul(v, 1/l) : fb; };
+  // 1b. depth stretch about the shoulder midpoint: the triangulated relief toward / away from the camera is compressed (the body looks wrapped toward the lens), so stretch the camera-depth component
+  if (S.depthStretch !== 1 && P[11] && P[12]){ const c = mul(add(P[11].p, P[12].p), .5); cS = c; for (const q of P) if (q) q.p = [q.p[0], q.p[1], c[2] + (q.p[2] - c[2]) * S.depthStretch]; }
+  const tp = p => { const q = mul(p, kS); return cS ? [q[0], q[1], cS[2] + (q[2] - cS[2]) * S.depthStretch] : q; }, tv = v => cS ? guard([v[0], v[1], v[2] * S.depthStretch], v) : v;
+  const R2 = []; rays.forEach((r, j) => { if (r) R2[j] = r.map(x => ({o: tp(x.o), v: tv(x.v)})); });
+  smooth3d(P);
+  // 2. hips: level, parallel to the shoulders, centred under the shoulders, and as low as the LOWEST tracked hip (never shorter than torsoMin x shoulder width);
+  //    the torso axis may not lean more than maxLean degrees from the body's up direction
+  if (S.levelHips && P[11] && P[12]){
+    const Sm = mul(add(P[11].p, P[12].p), .5), u = nrm(sub(P[12].p, P[11].p)), orth = (v, fb) => guard(sub(v, mul(u, dot(v, u))), fb);
+    if (P[23] && P[24]) pushH(hist.hipw, Math.abs(dot(sub(P[24].p, P[23].p), u)));
+    let hw = hist.hipw.length >= 5 ? med(hist.hipw) : S.hipRatio * Wst; hw = Math.max(0.45*Wst, Math.min(1.0*Wst, hw));
+    const Hm = !(P[23] || P[24]) ? null : P[23] && P[24] ? mul(add(P[23].p, P[24].p), .5) : P[23] ? add(P[23].p, mul(u, hw/2)) : sub(P[24].p, mul(u, hw/2));
+    const upW = orth(RIGU, [0,1,0]);
+    let t = Hm ? orth(sub(Sm, Hm), upW) : upW;                                      // no hip tracked: assume upright                                                    // up along the torso, hips -> shoulders
+    const ca = Math.max(-1, Math.min(1, dot(t, upW))), ang = Math.acos(ca), mx = rad(S.maxLean);
+    if (ang > mx){ const perp = orth(sub(t, mul(upW, ca)), t); t = add(mul(upW, Math.cos(mx)), mul(perp, Math.sin(mx))); info.lean = ang * 180/Math.PI; }
+    const Ltor = S.torsoCm, C = sub(Sm, mul(t, Ltor)), g = Math.max(P[23]?.gap ?? 5, P[24]?.gap ?? 5);     // fixed shoulder-to-hip distance along the (lean-limited) torso axis
+    P[23] = {p: sub(C, mul(u, hw/2)), gap: g, adj:'hip'}; P[24] = {p: add(C, mul(u, hw/2)), gap: g, adj:'hip'}; info.hips = true; info.torso = Ltor;
+  }
+  // 3. arms: every bone has an exact length (upper arm armUA, forearm armFA). Its DIRECTION is not taken from the compressed triangulated point:
+  //    the joint is put on the sphere of that radius around its parent, at the point closest to the two rays from the balls (constrained triangulation).
+  //    The direction is smoothed (not the position), so the length stays exact, and held for a few frames if the joint flickers out. Hands follow the wrist.
+  if (S.fixArms){
+    const aMin = 0.05 + 0.5*(1 - S.smooth3d), aMax = 0.9;
+    const onSphere = (c, L, rs, init) => {
+      let d = guard(sub(init, c), [0,0,1]);
+      for (let it = 0; it < 12; it++){ const q = add(c, mul(d, L)); let tsum = [0,0,0];
+        for (const r of rs) tsum = add(tsum, add(r.o, mul(r.v, Math.max(0, dot(sub(q, r.o), r.v)))));   // closest point of each ray to the current guess
+        d = guard(sub(mul(tsum, 1/rs.length), c), d); }
+      return d; };
+    const place = (j, parent, L) => {
+      const q = P[j], rs = R2[j]; let d = null;
+      if (q) d = rs ? onSphere(parent, L, rs, q.p) : guard(sub(q.p, parent), null);
+      if (d){ const pd = armDir[j];
+        if (S.smooth3d > 0 && pd && (armAge[j] || 0) <= 8){ const th = Math.acos(Math.max(-1, Math.min(1, dot(d, pd)))), a = aMin + (aMax - aMin) * th / (th + 0.35); d = guard(add(mul(pd, 1-a), mul(d, a)), d); }
+        armDir[j] = d; armAge[j] = 0; }
+      else if (armDir[j] && S.smooth3d > 0 && ++armAge[j] <= 4) d = armDir[j];                         // flickered out: hold the last direction
+      else return null;
+      return {p: add(parent, mul(d, L)), gap: q ? q.gap : 3, adj: 'arm', held: !q}; };
+    for (const [s,e,w,hands] of [[11,13,15,[17,19,21]],[12,14,16,[18,20,22]]]){
+      if (!P[s]) { P[e] = P[w] = null; for (const h of hands) P[h] = null; continue; }
+      const wOld = P[w] ? P[w].p : null, E = place(e, P[s].p, S.armUA); P[e] = E; info.arms += E ? 1 : 0;
+      const W = E ? place(w, E.p, S.armFA) : null; P[w] = W; info.arms += W ? 1 : 0;
+      const wDelta = W && wOld ? sub(W.p, wOld) : null;
+      for (const h of hands) if (P[h] && wDelta) P[h].p = add(P[h].p, wDelta); else P[h] = null;       // a hand without a placed wrist is dropped
+    }
+  }
+  // 4. hands: no finger point (pinky, index, thumb) may be further from its wrist than handCm
+  for (const [w, hands] of [[15,[17,19,21]],[16,[18,20,22]]]) if (P[w]) for (const h of hands) if (P[h]){
+    const v = sub(P[h].p, P[w].p), l = len(v); if (l > S.handCm){ P[h].p = add(P[w].p, mul(v, S.handCm / l)); P[h].adj = 'arm'; info.hands = (info.hands || 0) + 1; } }
+  return {pts:P, info};
+}
+
+// 33-landmark triangulation with the rays kept, for the refinement
+function tri33(dets, bases, Cs, size){
+  const R = S.ballMm/20, half = Math.tan(rad(viewFov())/2), vis = l => l.visibility ?? 1, rays = [];
+  const pts = dets[0].map((a, j) => { const b = dets[1][j]; if (vis(a) < S.minVis || vis(b) < S.minVis) return null;
+    const r = [[0,a],[1,b]].map(([i,l]) => { const v = rayDir(bases[i], half, l.x, l.y); return {o: mirrorPoint(Cs[i], R, v), v}; });
+    rays[j] = r; const t = triangulate(r[0], r[1]); if (!t || t.gap > S.maxGap || len(t.p) > S.maxDist) return null; return t; });
+  return {pts, rays};
+}
+function steerUpdate(i, C, d, b){
+  if (!S.steer) return;
+  const half = Math.tan(rad(S.steerFov)/2), good = d && !(S.rejectInv && lastCheck[i] === 'bad');
+  if (good){ lostN[i] = 0; const tgt = S.steerFollow ? personDir(d, b, half) : null; if (tgt) aim[i] = nrm(add(mul(aimFor(i, C), 1-S.steerSmooth), mul(tgt, S.steerSmooth))); }
+  else if (++lostN[i] >= S.steerLost) { aim[i] = defaultAim(C, i); lostN[i] = 0; }
+}
 function runTracking(CL, CR, bases, ts){
   const size = S.viewSize, imgs = [vL, vR], out = {pose:null, hands:[], face:null, p2:[{},{}], gaps:[]};
   const det = [{}, {}];
   for (const i of [0,1]){
-    if (LM.pose[i]) { const r = LM.pose[i].detectForVideo(imgs[i], ts + i*0.01); det[i].pose = r.landmarks[0] || null; }
+    if (LM.pose[i]) { const r = POSE_IMAGE ? LM.pose[i].detect(imgs[i]) : LM.pose[i].detectForVideo(imgs[i], ts + i*0.01); det[i].pose = r.landmarks[0] || null; }
     if (LM.hands[i]) { const r = LM.hands[i].detectForVideo(imgs[i], ts + i*0.01); det[i].hands = r.landmarks; }
     if (LM.face[i]) { const r = LM.face[i].detectForVideo(imgs[i], ts + i*0.01); det[i].face = (r.faceLandmarks && r.faceLandmarks[0]) || null; }
   }
+  const wdet = [null,null], wimg = [$('wdL'), $('wdR')];
+  if (S.runWide) for (const i of [0,1]) if (LM.wide[i] && wimg[i].width){
+    const r = POSE_IMAGE ? LM.wide[i].detect(wimg[i]) : LM.wide[i].detectForVideo(wimg[i], ts + i*0.01 + 0.005); const d = r.landmarks[0] || null; wdet[i] = d; wStats.n[i]++;
+    wCheck[i] = d ? headCheck(d) : 'na'; if (d) wStats.hit[i]++; if (wCheck[i] !== 'na') wStats.chk[i]++; if (wCheck[i] === 'bad') wStats.bad[i]++; }
+  out.wdet = wdet;
   out.p2 = det;
+  for (const i of [0,1]){ const d = det[i].pose; lastCheck[i] = d ? headCheck(d) : 'na'; invStats.n[i]++; if (lastCheck[i] !== 'na') invStats.chk[i]++; if (lastCheck[i] === 'bad') invStats.bad[i]++; }
+  const Cs = [CL, CR]; for (const i of [0,1]) steerUpdate(i, Cs[i], det[i].pose, bases[i]);
+  if (calib.active && det[0].pose && det[1].pose) out.raw = tri33([det[0].pose, det[1].pose], bases, Cs, size);
+  if (calib.active) calFrame(out, det, bases, Cs, performance.now());
+  let kS = 1;
+  if (S.steer && S.refine){
+    out.note = '';
+    if (!det[0].pose || !det[1].pose) out.note = 'no pose in a view';
+    else if (S.rejectInv && (lastCheck[0] === 'bad' || lastCheck[1] === 'bad')) out.note = 'inverted pose skipped';
+    else { const t = tri33([det[0].pose, det[1].pose], bases, Cs, size), ref = refine3d(t.pts, t.rays); kS = ref.info.k; out.ref = ref;
+      out.pose = POSE17.map(j => ref.pts[j] || null); }
+  } else
   if (det[0].pose && det[1].pose){
     const pl = POSE17.map(j=>({x:det[0].pose[j].x*size,y:det[0].pose[j].y*size,c:det[0].pose[j].visibility??1}));
     const pr = POSE17.map(j=>({x:det[1].pose[j].x*size,y:det[1].pose[j].y*size,c:det[1].pose[j].visibility??1}));
@@ -514,11 +875,11 @@ function runTracking(CL, CR, bases, ts){
         if(t && t.gap<S.maxGap*2 && len(t.p)<S.maxDist && (!best||t.gap<best.gap)) best={b,gap:t.gap}; });
       if(best){ used.add(best.b); const hr=det[1].hands[best.b];
         const pts = triSet(hl.map(l=>({x:l.x*size,y:l.y*size,c:1})), hr.map(l=>({x:l.x*size,y:l.y*size,c:1})), bases, CL, CR, size);
-        out.hands.push({pts, l2:hl, r2:hr}); } });
+        out.hands.push({pts: kS === 1 ? pts : pts.map(q => q && {...q, p: mul(q.p, kS)}), l2:hl, r2:hr}); } });
   }
   if (det[0].face && det[1].face){
     const pl = FACE76.map(j=>({x:det[0].face[j].x*size,y:det[0].face[j].y*size,c:1})), pr = FACE76.map(j=>({x:det[1].face[j].x*size,y:det[1].face[j].y*size,c:1}));
-    out.face = triSet(pl, pr, bases, CL, CR, size);
+    out.face = triSet(pl, pr, bases, CL, CR, size); if (kS !== 1) out.face = out.face.map(q => q && {...q, p: mul(q.p, kS)});
   }
   return out;
 }
@@ -558,7 +919,7 @@ function emit(res, det, size){
   if (S.body){
     const p2 = pick(det[0].pose, det[1].pose);
     if (p2){ const f=[1]; for (const j of POSE17){ const l=p2[j]; f.push(l.x*w, l.y*h, l.visibility??0); } sendOsc(oscPacket('/poses/arr',[w,h,1],f)); } else sendOsc(oscPacket('/poses/arr',[w,h,0],[]));
-    if (res.pose){
+    if (res.pose && calAllows()){
       const J = res.pose, g = i => J[i] ? toOut(J[i].p) : null, m2 = (a,b)=>a&&b?mul(add(a,b),.5):(a||b||null);
       const lS=g(5), rS=g(6), lH=g(11), rH=g(12), root=m2(lH,rH), cs=m2(lS,rS), ch=m2(g(3),g(4))||g(0);
       const spine = root&&cs ? m2(root,cs) : null, top = ch&&cs ? add(ch, mul(sub(ch,cs),.55)) : null;
@@ -586,6 +947,174 @@ function emit(res, det, size){
   function pick2(d, key){ const a=d[0][key], b=d[1][key]; const pickL = s2===0||(s2===null&&(a&&(!b||(a.length||1)>=(b.length||1)))); return pickL ? (a||[]) : (b||[]); }
 }
 
+/* ---------------------------------------------------------------- body calibration
+   Four steps measure THIS person (shoulder width and arm span differ from person to person, so only the shoulder width is a reference):
+   1 position (hold still) · 2 T-pose (arm span, scale) · 3 arm circles (reach coverage, bone ratio, consistency) · 4 arms forward (depth stretch).
+   All maths runs on the raw triangulated skeleton (out frame, cm: x right, y up, z toward the wearer), before any refinement. */
+const CSTEPS = [
+  {name:'Get in position', sub:'face the balls, hold still', need:1.0, title:'Get in position', text:'Stand where you will stand when you play, facing the balls, arms relaxed. Hold still.'},
+  {name:'T-pose', sub:'arms straight out, 2 s', need:2.0, title:'Hold a T-pose', text:'Arms straight out to the sides, palms down, level with your shoulders.'},
+  {name:'Arm circles', sub:'big slow circles, 3+ s', need:3.0, title:'Draw big circles with both arms', text:'Keep your arms straight and sweep slow, large circles, as wide as you can reach.'},
+  {name:'Arms forward', sub:'straight in front, 2 s', need:2.0, title:'Arms straight forward', text:'Stretch both arms straight out in front of you, towards the balls, at shoulder height.'},
+];
+const RECK = ['pos','tpose','circ','fwd'];
+const calib = {open:false, active:false, step:-1, held:0, last:0, rec:null, bins:new Set(), trace:[[],[]], trail:[], live:null, gate:{}, speed:0, lastSM:null, result:null, msg:'', dismissed:false, ok:false, moved:false, stepT0:0, aimAcc:[[],[]], kprov:1, Cs:null};
+const midv = (a,b) => mul(add(a,b),.5);
+const pctl = (a, q) => { const b = a.slice().sort((x,y)=>x-y); return b[Math.min(b.length-1, Math.floor(q*b.length))]; };
+const calSig = (CL, CR) => ({sp: len(sub(CR,CL)), d0: len(CL), d1: len(CR)});
+const calSigOk = (sig, CL, CR) => { if (!sig) return false; const n = calSig(CL, CR); return Math.abs(n.sp-sig.sp) < 1.5 && Math.abs(n.d0-sig.d0) < 3 && Math.abs(n.d1-sig.d1) < 3; };
+const calAllows = () => !S.requireCal || calib.ok || calib.dismissed;
+
+// Pure solver: rec = {pos, tpose, circ, fwd} arrays of frames {11: [x,y,z], 12:..., ...} in raw cm; anchor = the person's shoulder width in cm.
+function calSolve(rec, anchor){
+  const have = (arr, ids) => arr.filter(f => ids.every(j => f[j]));
+  const T = have(rec.tpose, [11,12,15,16]);
+  if (T.length < 12) return {error: 'The T-pose was not seen long enough (need both shoulders and both wrists).'};
+  const rawSh = med(have(rec.tpose.concat(rec.pos), [11,12]).map(f => len(sub(f[11], f[12]))));
+  if (!(rawSh > 1)) return {error: 'Shoulders were not measurable.'};
+  const k = anchor / rawSh, span = k * med(T.map(f => len(sub(f[15], f[16])))), armLen = (span - anchor) / 2;
+  if (!(armLen > 35 && armLen < 95)) return {error: `Arm length came out ${armLen.toFixed(0)} cm: not plausible. Check the shoulder width you entered and redo the T-pose with straight arms.`};
+  const r = {k, anchor, span, armLen, nT: T.length, nC: rec.circ.length, nF: rec.fwd.length};
+  // upper arm / forearm split from the elbow positions (T-pose + circles)
+  const fr = [];
+  for (const f of have(rec.tpose.concat(rec.circ), [11,13,15])) fr.push(len(sub(f[13], f[11])) / (len(sub(f[13], f[11])) + len(sub(f[15], f[13]))));
+  for (const f of have(rec.tpose.concat(rec.circ), [12,14,16])) fr.push(len(sub(f[14], f[12])) / (len(sub(f[14], f[12])) + len(sub(f[16], f[14]))));
+  const frac = fr.length >= 10 ? Math.max(0.42, Math.min(0.58, med(fr))) : 0.53;
+  r.UA = frac * armLen; r.FA = (1 - frac) * armLen; r.fracN = fr.length;
+  // hand: wrist to pinky / index / thumb
+  const hd = []; for (const f of rec.tpose.concat(rec.circ, rec.fwd)) for (const [w, hs] of [[15,[17,19,21]],[16,[18,20,22]]]) if (f[w]) for (const h of hs) if (f[h]) hd.push(k * len(sub(f[h], f[w])));
+  r.hand = hd.length >= 20 ? Math.max(8, Math.min(25, 1.2 * pctl(hd, 0.5))) : null;      // median: the raw joints jitter, so a high percentile would inflate it
+  // torso: shoulder midpoint to hip midpoint, only if hips were seen for a while
+  const tf = have(rec.pos.concat(rec.tpose), [11,12,23,24]).map(f => k * len(sub(midv(f[11], f[12]), midv(f[23], f[24]))));
+  r.torso = tf.length >= 20 && med(tf) >= 35 && med(tf) <= 65 ? med(tf) : null;
+  // depth stretch: with the arm pointing at the lens, the raw depth is compressed; the stretch that makes |wrist - shoulder| equal the arm length
+  const ss = [];
+  for (const f of rec.fwd) for (const [s, w] of [[11,15],[12,16]]) if (f[s] && f[w]){ const d = mul(sub(f[w], f[s]), k), dz = Math.abs(d[2]), dxy = Math.hypot(d[0], d[1]);
+    if (dz > 3) ss.push(Math.sqrt(Math.max(0, armLen*armLen - dxy*dxy)) / dz); }
+  r.stretch = ss.length >= 10 ? Math.max(0.8, Math.min(6, med(ss))) : null;
+  // consistency: during the circles the arms are straight, so |wrist - shoulder| should equal the arm length (after scale + stretch)
+  const st = r.stretch || 1, ds = [];
+  for (const f of rec.circ) for (const [s, w] of [[11,15],[12,16]]) if (f[s] && f[w]){ const d = mul(sub(f[w], f[s]), k); ds.push(len([d[0], d[1], d[2]*st]) - armLen); }
+  r.resid = ds.length >= 15 ? Math.sqrt(ds.reduce((a,v)=>a+v*v,0)/ds.length) : null;
+  r.quality = r.resid === null ? 'unknown' : r.resid <= 3 ? 'good' : r.resid <= 6 ? 'ok' : 'poor';
+  return r;
+}
+
+function calFrame(out, det, bases, Cs, now){
+  if (calib.step < 0 || calib.step > 3) return;
+  const dt = calib.last ? Math.min(0.25, (now - calib.last)/1000) : 0; calib.last = now; calib.Cs = Cs;
+  const P = out.raw ? out.raw.pts : null, o = {};
+  if (P) for (const j of [11,12,13,14,15,16,17,18,19,20,21,22,23,24]) if (P[j]) o[j] = toOut(P[j].p).map(v => v*100);
+  calib.live = P ? o : null;
+  const poseOk = !!(det[0].pose && det[1].pose), upright = lastCheck[0] !== 'bad' && lastCheck[1] !== 'bad', sh = !!(o[11] && o[12]);
+  let sm = null; if (sh){ sm = midv(o[11], o[12]);
+    const hs = calib.smHist || (calib.smHist = []); hs.push({p: sm, t: now}); while (hs.length && now - hs[0].t > 1000) hs.shift();      // raw joints jitter by cm per frame: judge stillness from two half-second averages
+    const mean = a => a.reduce((s,q) => add(s, q.p), [0,0,0]).map(v => v/Math.max(1,a.length)), old = hs.filter(q => now - q.t > 500), cur = hs.filter(q => now - q.t <= 500);
+    calib.speed = old.length >= 4 && cur.length >= 4 ? len(sub(mean(cur), mean(old))) : 99; calib.lastSM = {p: sm, t: now};
+    const rs = len(sub(o[11], o[12])); if (rs > 1) calib.kprov = 0.9*calib.kprov + 0.1*(+$('cAnchor').value || S.shoulderCm) / rs; }
+  const still = calib.speed < 6, dL = o[11] && o[15] ? sub(o[15], o[11]) : null, dR = o[12] && o[16] ? sub(o[16], o[12]) : null;
+  const sgn = (j) => sm ? Math.sign(o[j][0] - sm[0]) || 1 : 1, deg = Math.PI/180;
+  const geo = (d, j) => { if (!d) return null; const l = Math.max(1e-6, len(d)); return {l, elev: Math.asin(Math.min(1, Math.abs(d[1])/l))/deg, lat: d[0]*sgn(j)/l, fwd: -d[2]/l, ang: Math.atan2(d[1], d[0]*sgn(j))}; };
+  const gL = geo(dL, 11), gR = geo(dR, 12), both = !!(gL && gR);
+  const g = {pose: poseOk, upright, shoulders: sh, arms: both, still, extra: true};
+  let cond = poseOk && upright && sh, label = '';
+  const stp = calib.step;
+  if (stp === 0) { cond = cond && still; }
+  else if (stp === 1) { g.extra = both && gL.elev <= 22 && gR.elev <= 22 && gL.lat >= 0.75 && gR.lat >= 0.75; cond = cond && g.extra && still; label = 'arms level and straight out'; }
+  else if (stp === 2) { cond = cond && !!(gL || gR); g.extra = cond; label = 'both arms moving in big circles'; }
+  else if (stp === 3) { g.extra = both && gL.elev <= 30 && gR.elev <= 30 && Math.abs(dL[1])/gL.l <= 0.5 && gL.lat <= 0.85 && gR.lat <= 0.85 && dL[2] <= -3 && dR[2] <= -3; cond = cond && g.extra && still; label = 'arms straight forward at shoulder height'; }
+  g.label = label; calib.gate = g;
+  if (cond) calib.held += dt; else calib.held = Math.max(0, calib.held - 2*dt);
+  if (cond && P){ const rec = calib.rec[RECK[stp]]; if (rec.length < 500) rec.push(o);
+    if (stp <= 1) for (const i of [0,1]) { const d = det[i].pose && personDir(det[i].pose, bases[i], Math.tan(rad(viewFov())/2)); if (d && calib.aimAcc[i].length < 300) calib.aimAcc[i].push(d); } }
+  if (stp === 2 && cond){
+    for (const gg of [gL, gR]) if (gg) calib.bins.add(((Math.floor(((gg.ang + Math.PI) / (2*Math.PI)) * 12)) % 12 + 12) % 12);
+    const half = Math.tan(rad(viewFov())/2);
+    for (const i of [0,1]) for (const j of [15,16]){ const l = det[i].pose && det[i].pose[j]; if (l && (l.visibility ?? 1) >= S.minVis){ const [lo, la] = lonLat(rayDir(bases[i], half, l.x, l.y)); const tr = calib.trace[i]; tr.push([lo, la]); if (tr.length > 600) tr.shift(); } }
+    if (sm) for (const [j, gg] of [[15,gL],[16,gR]]) if (gg){ calib.trail.push([o[j][0]-sm[0], o[j][1]-sm[1]]); if (calib.trail.length > 120) calib.trail.shift(); }
+  }
+  const need = CSTEPS[stp].need, tf = Math.min(1, calib.held / need), prog = stp === 2 ? Math.min(tf, calib.bins.size / 9) : tf;
+  calib.prog = prog;
+  if (prog >= 1) calNext();
+  else if (now - calib.stepT0 > 25000) calib.msg = 'Not getting a clean read: make sure the whole upper body is visible in both unwrapped views, and follow the guide.';
+  else calib.msg = '';
+}
+function calNext(){ calib.step++; calib.held = 0; calib.prog = 0; calib.bins.clear(); calib.trail = []; calib.stepT0 = performance.now(); calib.msg = ''; if (calib.step > 3) calFinish(); }
+function calFinish(){
+  const anchor = +$('cAnchor').value || S.shoulderCm, r = calSolve(calib.rec, anchor);
+  calib.active = false;
+  if (r.error){ calib.step = -2; calib.msg = r.error; return; }
+  const aim = [0,1].map(i => { const a = calib.aimAcc[i]; if (a.length < 20) return null; let s = [0,0,0]; for (const v of a) s = add(s, v); return nrm(s); });
+  const sig = calib.Cs ? calSig(calib.Cs[0], calib.Cs[1]) : null;
+  setSetting('shoulderCm', anchor); setSetting('armUA', +r.UA.toFixed(1)); setSetting('armFA', +r.FA.toFixed(1));
+  if (r.hand) setSetting('handCm', +r.hand.toFixed(1)); if (r.torso) setSetting('torsoCm', +r.torso.toFixed(1)); if (r.stretch) setSetting('depthStretch', +r.stretch.toFixed(2));
+  S.calK = r.k; S.calib = {...r, when: Date.now(), sig, aim: aim[0] && aim[1] ? aim : null}; save();
+  calib.result = r; calib.ok = true; calib.step = 4; calib.msg = r.quality === 'poor' ? 'The fit is poor (arm length is inconsistent between poses). Redo it with straight arms, or keep the typed measurements.' : '';
+  aim_reset(); resetHist();
+}
+const aim_reset = () => { aim = [null,null]; lostN = [0,0]; };
+function calStart(){ calib.rec = {pos:[], tpose:[], circ:[], fwd:[]}; calib.bins.clear(); calib.trace = [[],[]]; calib.trail = []; calib.aimAcc = [[],[]]; calib.held = 0; calib.prog = 0; calib.last = 0; calib.speed = 99; calib.lastSM = null; calib.smHist = []; calib.step = 0; calib.active = true; calib.result = null; calib.msg = ''; calib.stepT0 = performance.now(); }
+function bcalOpen(){ calib.open = true; $('cal').hidden = false; $('cAnchor').value = S.shoulderCm; $('cLock').checked = !!S.calLock; $('cReq').checked = !!S.requireCal; if (!calib.active && calib.step === -1 && S.calib) { calib.result = S.calib; calib.step = 4; } calUI(); }
+function calClose(){ calib.open = false; calib.active = false; $('cal').hidden = true; if (!calib.ok) calib.dismissed = true; calPill(); }
+function calPill(){ const e = $('pCal'); if (calib.ok && calib.result) { e.textContent = `body cal: ${calib.result.quality} (${calib.result.resid === null ? '?' : calib.result.resid.toFixed(1) + ' cm'})`; e.className = 'pill ' + (calib.result.quality === 'poor' ? 'warn' : 'ok'); }
+  else if (calib.moved) { e.textContent = 'body cal: balls moved'; e.className = 'pill bad'; }
+  else if (calib.dismissed) { e.textContent = 'body cal: typed measurements'; e.className = 'pill warn'; } else { e.textContent = 'body cal: not done'; e.className = 'pill bad'; } }
+function calUI(){
+  const st = calib.step, stp = $('cSteps'); if (!stp.children.length) stp.innerHTML = CSTEPS.map((s,i) => `<div class="cstep" id="cs${i}"><b>${i+1} · ${s.name}</b><small>${s.sub}</small><div class="cbar"><i></i></div></div>`).join('');
+  CSTEPS.forEach((s,i) => { const e = $('cs'+i); e.className = 'cstep' + (st > i || st === 4 ? ' done' : st === i ? ' now' : ''); e.querySelector('i').style.width = (st > i || st === 4 ? 100 : st === i ? Math.round(100*(calib.prog||0)) : 0) + '%'; });
+  const cur = CSTEPS[Math.max(0, Math.min(3, st))];
+  $('cTitle').textContent = st === -1 ? 'Body calibration' : st === 4 ? 'Calibration done' : st === -2 ? 'Calibration failed' : cur.title;
+  $('cText').textContent = st === -1 ? 'Takes about 10 seconds. Stand where you will stand when you play, then press Start.' : st === 4 ? 'Your measurements are saved. Close this screen to start capturing.' : st === -2 ? 'See the message below, then redo it.' : cur.text;
+  const left = st >= 0 && st <= 3 ? Math.max(0, cur.need - calib.held) : 0; $('cCount').textContent = st >= 0 && st <= 3 ? (st === 2 ? `${calib.bins.size}/9` : left.toFixed(1)) : st === 4 ? '✓' : '-'; $('cCountL').textContent = st >= 0 && st <= 3 ? (st === 2 ? 'arc covered' : 'seconds to hold') : '';
+  const g = calib.gate, pill = (ok, t) => `<span class="pill ${ok ? 'ok' : 'warn'}">${t}</span>`;
+  $('cGate').innerHTML = st >= 0 && st <= 3 ? pill(g.pose, 'pose in both views') + pill(g.upright, 'pose upright') + pill(g.shoulders, 'shoulders tracked') + (st >= 1 ? pill(g.arms, 'both arms visible') : '') + (g.label ? pill(g.extra, g.label) : '') + (st !== 2 ? pill(g.still, 'hold still') : '') : '';
+  $('cStart').disabled = calib.active; $('cSkip').disabled = !calib.active; $('cMsg').textContent = calib.msg || '';
+  const R = calib.result, f = (v, u, d=0) => v === null || v === undefined ? '-' : v.toFixed(d) + ' ' + u, tg = (v, ok) => v === null || v === undefined ? '<span class="tag warn">typed</span>' : `<span class="tag ok">${ok}</span>`;
+  $('rSpan').innerHTML = R ? f(R.span, 'cm') + tg(R.span, 'T-pose') : '-'; $('rArm').innerHTML = R ? f(R.armLen, 'cm') : '-';
+  $('rUA').innerHTML = R ? f(R.UA, 'cm', 1) + tg(R.UA, 'measured') : `${S.armUA} cm <span class="tag warn">typed</span>`; $('rFA').innerHTML = R ? f(R.FA, 'cm', 1) + tg(R.FA, 'measured') : `${S.armFA} cm <span class="tag warn">typed</span>`;
+  $('rHand').innerHTML = R && R.hand ? f(R.hand, 'cm', 1) + tg(R.hand, 'measured') : `${S.handCm} cm <span class="tag warn">typed</span>`;
+  $('rStr').innerHTML = R && R.stretch ? '×' + R.stretch.toFixed(2) + tg(R.stretch, 'step 4') : `×${S.depthStretch} <span class="tag warn">default</span>`;
+  $('rTor').innerHTML = R && R.torso ? f(R.torso, 'cm') + tg(R.torso, 'measured') : `${S.torsoCm} cm <span class="tag warn">typed</span>`;
+  const q = R && R.quality; $('qBig').textContent = R ? (R.resid === null ? '?' : R.resid.toFixed(1) + ' cm') : '-'; $('qBig').style.color = q === 'good' ? 'var(--ok)' : q === 'ok' ? '#ffd35c' : q === 'poor' ? 'var(--bad)' : '';
+  $('qTxt').textContent = R ? `${q} fit` : 'not fitted yet'; $('qSub').textContent = R ? 'RMS difference between |wrist - shoulder| and the arm length during the circles (lower is better).' : 'Appears after the last step.';
+  $('qK').textContent = R ? '×' + R.k.toFixed(2) : '-'; $('qS').textContent = R && R.stretch ? '×' + R.stretch.toFixed(2) : '-'; $('qR').textContent = R && R.resid !== null ? R.resid.toFixed(1) + ' cm' : '-'; $('qN').textContent = R ? `${R.nT} / ${R.nC} / ${R.nF}` : '-';
+  $('sSaved').textContent = S.calib ? new Date(S.calib.when).toLocaleTimeString() : 'none'; $('sMoved').textContent = calib.moved ? 'yes: redo it' : S.calib ? 'no' : '-';
+  $('cPill').textContent = calib.active ? `step ${st+1} of 4` : st === 4 ? 'done' : st === -2 ? 'failed' : 'not started'; $('cPill').className = 'pill ' + (st === 4 ? 'ok' : calib.active ? '' : 'warn'); calPill();
+}
+function calDraw(){
+  if (!calib.open) return; calUI();
+  const c = $('cStage'), x = c.getContext('2d'), W = c.width, H = c.height, st = calib.step; x.clearRect(0,0,W,H);
+  const PX = 4.2, cx = 400, cy = 262, X = v => cx + v*PX, Y = v => cy - v*PX;
+  x.lineCap = 'round'; x.strokeStyle = 'rgba(92,200,255,.5)'; x.lineWidth = 3; x.setLineDash([10,8]);
+  x.beginPath(); x.arc(cx, cy-72, 34, 0, 7); x.moveTo(cx, cy-38); x.lineTo(cx, cy+160);
+  if (st === 1 || st === -1) { x.moveTo(X(-60), cy); x.lineTo(X(60), cy); }
+  if (st === 2) { x.stroke(); x.beginPath(); x.arc(cx, cy, 60*PX*0.95, 0, 7); }
+  if (st === 3) { x.moveTo(cx-20, cy); x.lineTo(cx-20, cy); x.moveTo(cx-8, cy+4); x.lineTo(cx-8, cy-6); }
+  x.stroke(); x.setLineDash([]);
+  if (st === 2){ x.fillStyle = '#ff6bd6'; calib.trail.forEach(([a,b],i) => { x.globalAlpha = 0.1 + 0.6*i/calib.trail.length; x.beginPath(); x.arc(X(a*calib.kprov), Y(b*calib.kprov), 4, 0, 7); x.fill(); }); x.globalAlpha = 1; }
+  const o = calib.live;
+  if (o && o[11] && o[12]){
+    const sm = midv(o[11], o[12]), k = calib.kprov, P = j => o[j] ? [X((o[j][0]-sm[0])*k), Y((o[j][1]-sm[1])*k)] : null;
+    x.strokeStyle = '#5be28a'; x.lineWidth = 4; const seg = (a, b) => { const A = P(a), B = P(b); if (A && B){ x.beginPath(); x.moveTo(A[0],A[1]); x.lineTo(B[0],B[1]); x.stroke(); } };
+    for (const [a,b] of [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[15,19],[16,20]]) seg(a,b);
+    x.fillStyle = '#fff'; for (const j of [11,12,13,14,15,16,23,24]) { const A = P(j); if (A){ x.beginPath(); x.arc(A[0],A[1],6,0,7); x.fill(); } }
+    if (o[15] && o[16]){ const sp = len(sub(o[15], o[16])) * k; x.fillStyle = '#ffd35c'; x.font = '20px system-ui'; x.textAlign = 'center'; x.fillText(`arm span ${sp.toFixed(0)} cm (live)`, cx, 352); }
+    x.fillStyle = '#ffd35c'; x.font = '18px system-ui'; x.textAlign = 'center'; x.fillText(`shoulders ${(+$('cAnchor').value || S.shoulderCm).toFixed(0)} cm (reference)`, cx, cy-84+24);
+  } else { x.fillStyle = '#8b939c'; x.font = '18px system-ui'; x.textAlign = 'center'; x.fillText(calib.active ? 'waiting for a skeleton from both balls…' : 'press Start', cx, 300); }
+  for (const i of [0,1]){ const v = $(i ? 'cvR' : 'cvL'), y = v.getContext('2d'), w = v.width, h = v.height; y.fillStyle = '#0b0d10'; y.fillRect(0,0,w,h); y.strokeStyle = '#1d2630'; y.lineWidth = 1;
+    for (let a = -150; a <= 150; a += 30){ const px = (a/180+1)/2*w; y.beginPath(); y.moveTo(px,0); y.lineTo(px,h); y.stroke(); } for (let b = -60; b <= 60; b += 30){ const py = (0.5 - b/180)*h; y.beginPath(); y.moveTo(0,py); y.lineTo(w,py); y.stroke(); }
+    y.fillStyle = 'rgba(255,107,214,.7)'; for (const [lo, la] of calib.trace[i]) { y.beginPath(); y.arc((lo/Math.PI+1)/2*w, (0.5-la/Math.PI)*h, 2.5, 0, 7); y.fill(); } }
+}
+$('bCal').onclick = bcalOpen; $('cClose').onclick = calClose; $('cStart').onclick = calStart; $('cRedo').onclick = () => { calStart(); };
+$('cSkip').onclick = () => { if (calib.active) calNext(); };
+$('cTyped').onclick = () => { calib.active = false; calib.step = -1; calib.dismissed = true; calClose(); log('body calibration skipped: using the typed measurements'); };
+$('cLock').onchange = e => { S.calLock = e.target.checked; save(); }; $('cReq').onchange = e => { S.requireCal = e.target.checked; save(); };
+function calCheck(CL, CR){            // each frame: is the saved calibration still valid for where the balls are?
+  const valid = !!(S.calib && S.calK > 0 && calSigOk(S.calib.sig, CL, CR));
+  if (valid !== calib.ok){ calib.ok = valid; calib.moved = !valid && !!S.calib; if (!valid) calib.result = null; else calib.result = S.calib; calPill(); }
+  if (!valid && S.requireCal && !calib.dismissed && !calib.open && (everLocked || rigFrozen)) { bcalOpen(); if (calib.moved) calib.msg = 'The balls moved since the last calibration: please redo it.'; }
+}
+
 /* ---------------------------------------------------------------- source handling */
 let stream = null, ready = false, wake = null;
 async function useStream(constraints){
@@ -598,8 +1127,12 @@ async function useStream(constraints){
   try { wake = await navigator.wakeLock?.request('screen'); } catch(e){}
 }
 function stop(){ ready = false; if (stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; } video.srcObject = null; }
-function onVideoReady(){ VW = video.videoWidth; VH = video.videoHeight; LN = Math.max(VW, VH); ov.width = VW; ov.height = VH; ready = true; $('startBtn').hidden = true; resetCal(); geoInfo(); }
-async function useFile(url){ stop(); video.src = url; video.loop = true; await video.play(); onVideoReady(); log(`file ${VW}x${VH}`); }
+function onVideoReady(){ applyCrop({x:0, y:0, w:video.videoWidth, h:video.videoHeight}); ready = true; $('startBtn').hidden = true; geoInfo(); }
+async function useFile(url){ stop(); video.src = url; video.loop = true; video.muted = true; await video.play(); onVideoReady();
+  video.currentTime = Math.min(5, video.duration/3 || 0); await Promise.race([new Promise(r => video.addEventListener('seeked', r, {once:true})), new Promise(r => setTimeout(r, 2000))]);
+  for (let k = 0; k < 8; k++){ await new Promise(r => setTimeout(r, 300)); if (autoCrop()) break; }       // the frame may not be painted yet: retry until a real crop is found
+  if (!(crop.w > 200 && crop.h > 200)) { applyCrop({x:0, y:0, w:video.videoWidth, h:video.videoHeight}); log('auto-crop found nothing, using the full frame'); }
+  log(`file ${video.videoWidth}x${video.videoHeight}, cropped to ${VW}x${VH}`); }
 const startRear = () => useStream({facingMode:{ideal:'environment'}}).catch(e => { log('camera: ' + e.message); if (!ready) $('startBtn').hidden = false; });
 $('bRear').onclick = startRear; $('startBtn').onclick = startRear;
 $('bFront').onclick = () => useStream({facingMode:{ideal:'user'}}).catch(e=>log('camera: '+e.message));
@@ -631,40 +1164,116 @@ function drawOverlay(){
     octx.beginPath(); octx.moveTo(c.cx-12,c.cy); octx.lineTo(c.cx+12,c.cy); octx.moveTo(c.cx,c.cy-12); octx.lineTo(c.cx,c.cy+12); octx.stroke(); octx.fillStyle=col; octx.font=`${Math.max(14,VW/70)}px sans-serif`; octx.fillText(k==='L'?'left':'right',c.cx-c.r*.9,c.cy-c.r*.9+20); }
   octx.setLineDash([]);
 }
+const P17 = new Set([0,2,5,7,8,11,12,13,14,15,16,23,24,25,26,27,28]);
+function drawGeometry(x, clean, det, b, half, size, check){
+  x.canvas.width !== size && (x.canvas.width = x.canvas.height = size); x.drawImage(clean, 0, 0);
+  if (S.showGrid || S.showCross){
+    const uo = b.uo||0, wo = b.wo||0, toX = th => ((Math.tan(th)-uo)/half+1)/2*size, toY = th => (1-(Math.tan(th)-wo)/half)/2*size;
+    x.lineWidth = 1;
+    if (S.showGrid) for (let a=-75;a<=75;a+=15){ x.strokeStyle = a===0 ? 'rgba(255,255,255,.5)' : 'rgba(92,200,255,.25)'; const px = toX(rad(a)), py = toY(rad(a));
+      x.beginPath(); x.moveTo(px,0); x.lineTo(px,size); x.moveTo(0,py); x.lineTo(size,py); x.stroke(); x.fillStyle='rgba(92,200,255,.6)'; x.font='11px sans-serif'; x.fillText(a+'°', px+2, 11); x.fillText(a+'°', 2, py-2); }
+    if (S.showCross){ x.strokeStyle='#ff0'; x.beginPath(); x.moveTo(size/2-14,size/2); x.lineTo(size/2+14,size/2); x.moveTo(size/2,size/2-14); x.lineTo(size/2,size/2+14); x.stroke(); }
+  }
+  if (!det) return;
+  const th = S.minVis, vis = l => l.visibility ?? 1;
+  if (S.showSkel && conns){ x.lineWidth = 2.5;
+    for (const {start:a, end:c} of conns){ const A=det[a], B=det[c]; if (!S.showAll33 && !(P17.has(a) && P17.has(c))) continue;
+      const v = Math.min(vis(A), vis(B)); x.strokeStyle = check === 'bad' ? (v >= th ? '#ff9f1a' : 'rgba(255,159,26,.4)') : v >= th ? '#5be28a' : 'rgba(255,107,107,.45)'; x.beginPath(); x.moveTo(A.x*size,A.y*size); x.lineTo(B.x*size,B.y*size); x.stroke(); } }
+  det.forEach((l,i) => { if (!S.showAll33 && !P17.has(i)) return;
+    x.fillStyle = vis(l) >= th ? '#fff' : '#ff6b6b'; x.beginPath(); x.arc(l.x*size, l.y*size, vis(l) >= th ? 3.5 : 2.5, 0, 7); x.fill(); });
+  if (check === 'bad'){ x.fillStyle = 'rgba(255,159,26,.92)'; x.fillRect(0, 0, size, 26); x.fillStyle = '#000'; x.font = '600 14px system-ui,sans-serif'; x.fillText('FACE BELOW SHOULDERS: rejected', 8, 18); }
+}
 function drawViews(det, res, size){
-  for (const [i,ctx] of [[0,cL],[1,cR]]){
+  for (const [i,ctx] of [[0,$('xL').getContext('2d')],[1,$('xR').getContext('2d')]]){
     ctx.lineWidth = 2; const dot=(l,col,r=3)=>{ ctx.fillStyle=col; ctx.beginPath(); ctx.arc(l.x*size,l.y*size,r,0,7); ctx.fill(); };
     const d = det[i]; if (!d) continue;
-    if (d.pose){ ctx.strokeStyle='#5be28a'; for (const [a,b] of POSE_EDGES){ const A=d.pose[POSE17[a]],B=d.pose[POSE17[b]]; ctx.beginPath(); ctx.moveTo(A.x*size,A.y*size); ctx.lineTo(B.x*size,B.y*size); ctx.stroke(); } for(const j of POSE17) dot(d.pose[j],'#fff'); }
     for (const hd of d.hands||[]){ ctx.strokeStyle='#ff6bd6'; for (const [a,b] of HAND_EDGES){ ctx.beginPath(); ctx.moveTo(hd[a].x*size,hd[a].y*size); ctx.lineTo(hd[b].x*size,hd[b].y*size); ctx.stroke(); } hd.forEach(l=>dot(l,'#fff',2)); }
     if (d.face) for (const j of FACE76) dot(d.face[j],'#ffd35c',2);
   }
 }
 
 /* ---------------------------------------------------------------- 3D viewer */
-const c3 = $('view3d'), x3 = c3.getContext('2d'); let oy = .6, op = .35, drag3 = null;
+const c3 = $('view3d'), x3 = c3.getContext('2d'); let oy = 0, op = .15, drag3 = null;
 c3.addEventListener('pointerdown', e => { drag3 = [e.clientX, e.clientY]; c3.setPointerCapture(e.pointerId); });
 c3.addEventListener('pointermove', e => { if (!drag3) return; oy += (e.clientX-drag3[0])*.01; op = Math.max(-1.4,Math.min(1.4,op+(e.clientY-drag3[1])*.01)); drag3=[e.clientX,e.clientY]; });
 c3.addEventListener('pointerup', () => drag3 = null);
-function draw3d(res){
-  const W=c3.width,H=c3.height; x3.fillStyle='#000'; x3.fillRect(0,0,W,H);
-  const proj = q => { const [x,y,z]=toOut(q); const cx=Math.cos(oy), sx=Math.sin(oy), x1=x*cx+z*sx, z1=-x*sx+z*cx, cp=Math.cos(op), sp=Math.sin(op), y1=y*cp-z1*sp, z2=y*sp+z1*cp;
-    const s = 260/(2.2+z2*0.4); return [W/2+x1*s*1.8, H*.6-y1*s*1.8, z2]; };
-  x3.strokeStyle='#223'; x3.lineWidth=1; for (let i=-4;i<=4;i++){ for (const [a,b] of [[[i*50,0,-200],[i*50,0,200]],[[-200,0,i*50],[200,0,i*50]]]){ const A=proj([a[0],-a[1]*0+80,a[2]*-1]), B=proj([b[0],80,b[2]*-1]); x3.beginPath(); x3.moveTo(A[0],A[1]); x3.lineTo(B[0],B[1]); x3.stroke(); } }
-  const axis=(v,col)=>{ const A=proj([0,0,0]),B=proj(v); x3.strokeStyle=col; x3.lineWidth=2; x3.beginPath(); x3.moveTo(A[0],A[1]); x3.lineTo(B[0],B[1]); x3.stroke(); };
-  axis([20,0,0],'#f55'); axis([0,-20,0],'#5f5'); axis([0,0,20],'#58f');
-  const bone=(P,edges,col)=>{ x3.strokeStyle=col; x3.lineWidth=2; for(const [a,b] of edges){ if(P[a]&&P[b]){ const A=proj(P[a].p),B=proj(P[b].p); x3.beginPath(); x3.moveTo(A[0],A[1]); x3.lineTo(B[0],B[1]); x3.stroke(); } } x3.fillStyle='#fff'; P.forEach(q=>{ if(q){ const A=proj(q.p); x3.beginPath(); x3.arc(A[0],A[1],3,0,7); x3.fill(); } }); };
-  if (res.pose) bone(res.pose, POSE_EDGES, '#5be28a');
-  for (const hd of res.hands||[]) bone(hd.pts, HAND_EDGES, '#ff6bd6');
-  if (res.face) res.face.forEach(q=>{ if(q){ const A=proj(q.p); x3.fillStyle='#ffd35c'; x3.fillRect(A[0]-1,A[1]-1,2,2); } });
+function drawStages(CL, CR){
+  const s = S.viewSize, half = Math.tan(rad(viewFov())/2), wh = Math.tan(rad(S.levelView ? S.lvFov : S.fov)/2), Cs = [CL, CR];
+  const mv = d => d ? (d.reduce((a,l)=>a+(l.visibility??1),0)/d.length).toFixed(2) : '-';
+  for (const i of [0,1]){
+    const id = 'LR'[i], det = lastDet[i] && lastDet[i].pose, wd = lastRes.wdet ? lastRes.wdet[i] : null;
+    drawGeometry($('x'+id).getContext('2d'), $('v'+id), det, lastBases[i], half, s, lastCheck[i]);
+    if (S.runWide && lastWideBases[i] && $('wd'+id).width) drawGeometry($('wo'+id).getContext('2d'), $('wd'+id), wd, lastWideBases[i], wh, s, wCheck[i]);
+    const c = wStats, e = $('pDetW'+id), inv = wCheck[i] === 'bad';
+    e.textContent = `wide ${id}: ${!S.runWide ? 'off' : wd ? wd.filter(l=>(l.visibility??1)>=S.minVis).length+'/33' : 'none'}${inv ? ' INVERTED' : ''} · hit ${c.n[i] ? Math.round(100*c.hit[i]/c.n[i]) : 0}% · inverted ${c.bad[i]}/${c.chk[i]}`; e.className = 'pill ' + (!S.runWide ? '' : wd && !inv ? 'ok' : 'bad');
+    $('s'+id).textContent = `ball ${len(Cs[i]).toFixed(1)} cm away`; $('g'+id).textContent = S.runWide ? (wd ? `mean vis ${mv(wd)}` : 'no detection') : 'off';
+    const [ao, al] = aim[i] ? lonLat(aim[i]).map(v => v*180/Math.PI) : [0,0];
+    $('pn'+id).textContent = S.steer ? `aim lon ${ao.toFixed(0)}° lat ${al.toFixed(0)}° · crop ${S.steerFov}°` : 'steering off (level view)';
+    $('t'+id).textContent = `fov ${viewFov()}°`; $('h'+id).textContent = det ? `mean vis ${mv(det)}` : `no detection (lost ${lostN[i]})`;
+  }
 }
-
+function drawPano(det){
+  for (const i of [0,1]){ const cv = $(i ? 'pR' : 'pL'), x = cv.getContext('2d'), W = cv.width, H = cv.height; if (!W || !S.showPano) continue;
+    const toXY = v => { const [lo,la] = lonLat(v); return [(lo/Math.PI+1)/2*W, (0.5-la/Math.PI)*H]; };
+    const half = Math.tan(rad(viewFov())/2), b = lastBases[i], a = aim[i];
+    if (b){ const pts = [], N = 24; for (let k=0;k<4*N;k++){ const e = k/N|0, f = (k%N)/N*2-1; const [s,t] = [[f,-1],[1,f],[-f,1],[-1,-f]][e]; pts.push(toXY(rayDir(b, half, (s+1)/2, (t+1)/2))); } pts.push(pts[0]);
+      x.strokeStyle = '#5be28a'; x.lineWidth = 2.5; x.beginPath(); pts.forEach((p,k)=>{ if (k===0 || Math.abs(p[0]-pts[k-1][0]) > W/2) x.moveTo(p[0],p[1]); else x.lineTo(p[0],p[1]); }); x.stroke();
+      const d = det[i] && det[i].pose; if (d){ x.fillStyle = lastCheck[i]==='bad' ? '#ff9f1a' : '#fff'; for (const l of d){ if ((l.visibility??1) < S.minVis) continue; const [px,py] = toXY(rayDir(b, half, l.x, l.y)); x.beginPath(); x.arc(px,py,2.5,0,7); x.fill(); } } }
+    const wb = lastWideBases[i];
+    if (S.runWide && wb){ const wh = Math.tan(rad(S.levelView ? S.lvFov : S.fov)/2), pts = [], N = 24; for (let k=0;k<4*N;k++){ const e = k/N|0, f = (k%N)/N*2-1; const [s,t] = [[f,-1],[1,f],[-f,1],[-1,-f]][e]; pts.push(toXY(rayDir(wb, wh, (s+1)/2, (t+1)/2))); } pts.push(pts[0]);
+      x.strokeStyle = '#ffd35c'; x.lineWidth = 2.5; x.beginPath(); pts.forEach((p,k)=>{ if (k===0 || Math.abs(p[0]-pts[k-1][0]) > W/2) x.moveTo(p[0],p[1]); else x.lineTo(p[0],p[1]); }); x.stroke();
+      const wd = lastRes.wdet && lastRes.wdet[i]; if (wd){ x.fillStyle = wCheck[i]==='bad' ? '#ff9f1a' : '#5cf0ff'; for (const l of wd){ if ((l.visibility??1) < S.minVis) continue; const [px,py] = toXY(rayDir(wb, wh, l.x, l.y)); x.beginPath(); x.arc(px,py,2.5,0,7); x.fill(); } } }
+    if (a){ const [px,py] = toXY(a); x.strokeStyle = '#ff6bd6'; x.lineWidth = 3; x.beginPath(); x.moveTo(px-10,py); x.lineTo(px+10,py); x.moveTo(px,py-10); x.lineTo(px,py+10); x.stroke(); }
+    const e = $(i ? 'pInvR' : 'pInvL'), n = invStats.chk[i], bad = invStats.bad[i]; e.textContent = `inverted ${'LR'[i]}: ${bad}/${n}${n ? ' (' + Math.round(100*bad/n) + '%)' : ''}${lastCheck[i]==='bad' ? ' NOW' : ''}`; e.className = 'pill ' + (lastCheck[i]==='bad' ? 'bad' : n ? 'ok' : '');
+  }
+}
+const tri3 = {pts:null, Cs:null, note:'', stale:false, info:null, n:0, meanGap:0, shoulder:null};
+function updateTri3(res, Cs){
+  tri3.Cs = Cs;
+  const stats = P => { const rg = P.filter(Boolean); tri3.n = P.filter(q => q && !q.held).length; tri3.meanGap = rg.length ? rg.reduce((s,q)=>s+q.gap,0)/rg.length : 0; tri3.shoulder = P[11] && P[12] ? len(sub(P[11].p, P[12].p)) : null; };
+  if (res.ref){ tri3.pts = res.ref.pts; tri3.info = res.ref.info; tri3.stale = false; tri3.note = ''; stats(tri3.pts); }
+  else if (S.steer && S.refine){ tri3.stale = true; tri3.note = res.note || 'no skeleton'; }
+  else if (res.pose){ const P = []; POSE17.forEach((j,k) => { P[j] = res.pose[k]; }); tri3.pts = P; tri3.info = null; tri3.stale = false; tri3.note = 'refinement off'; stats(P); }
+  else { tri3.stale = true; tri3.note = 'no skeleton'; }
+}
+function update3dUI(){
+  const s = tri3.Cs ? len(sub(tri3.Cs[1], tri3.Cs[0])) : 0, i = tri3.info;
+  $('t3a').textContent = tri3.stale ? `holding last good skeleton (${tri3.note})` : tri3.pts ? `${tri3.n} / 33 points · mean ray gap ${tri3.meanGap.toFixed(1)} cm${tri3.note ? ' · ' + tri3.note : ''}` : (tri3.note || 'waiting for both views');
+  $('t3b').textContent = `ball spacing ${s.toFixed(1)} cm` + (tri3.shoulder ? ` · shoulders ${tri3.shoulder.toFixed(0)} cm` : '') + (i && S.scaleToShoulder ? ` · scale ×${i.k.toFixed(2)}` : '') + (i && i.arms ? ` · arm bones fixed: ${i.arms}` : '') + (i && i.hips ? ` · hips levelled (torso ${i.torso.toFixed(0)} cm${i.lean ? ', lean clamped from ' + i.lean.toFixed(0) + '°' : ''})` : '');
+}
+function draw3d(res){
+  const W = c3.width, H = c3.height; x3.fillStyle = '#000'; x3.fillRect(0,0,W,H);
+  const ctr = [0,-0.35,0.3], D = 1.6, f = H*0.95;
+  const proj = q => { let [x,y,z] = q; x-=ctr[0]; y-=ctr[1]; z-=ctr[2]; const c = Math.cos(oy), s = Math.sin(oy), x1 = x*c+z*s, z1 = -x*s+z*c, cp = Math.cos(op), sp = Math.sin(op), y1 = y*cp-z1*sp, z2 = y*sp+z1*cp;
+    const k = f/Math.max(0.2, D - z2); return [W/2 + x1*k, H/2 - y1*k, k]; };
+  x3.strokeStyle = '#1d2630'; x3.lineWidth = 1;                                  // floor grid at 1.2 m below the camera, 0.25 m cells
+  for (let i=-4;i<=4;i++){ for (const [a,b] of [[[i*.25,-1.2,-1],[i*.25,-1.2,1]],[[-1,-1.2,i*.25],[1,-1.2,i*.25]]]){ const A = proj(a), B = proj(b); x3.beginPath(); x3.moveTo(A[0],A[1]); x3.lineTo(B[0],B[1]); x3.stroke(); } }
+  const axis = (v,col,t) => { const A = proj([0,0,0]), B = proj(v); x3.strokeStyle = col; x3.lineWidth = 2; x3.beginPath(); x3.moveTo(A[0],A[1]); x3.lineTo(B[0],B[1]); x3.stroke(); x3.fillStyle = col; x3.font = '12px sans-serif'; x3.fillText(t, B[0]+4, B[1]); };
+  axis([.2,0,0],'#f55','x'); axis([0,.2,0],'#5f5','y'); axis([0,0,.2],'#58f','z');
+  if (tri3.Cs) [['#5cc8ff','L'],['#ffb85c','R']].forEach(([col,t],i) => { const q = proj(toOut(tri3.Cs[i])); x3.strokeStyle = col; x3.lineWidth = 3; x3.beginPath(); x3.arc(q[0], q[1], q[2]*S.ballMm/2000, 0, 7); x3.stroke(); x3.fillStyle = col; x3.fillText(t, q[0]-4, q[1]-q[2]*0.05); });
+  const extra = () => { const pj = q => proj(toOut(q.p));
+    for (const hd of (res && res.hands) || []){ x3.strokeStyle = '#ff6bd6'; x3.lineWidth = 2; for (const [a,b] of HAND_EDGES){ if (hd.pts[a] && hd.pts[b]){ const A = pj(hd.pts[a]), B = pj(hd.pts[b]); x3.beginPath(); x3.moveTo(A[0],A[1]); x3.lineTo(B[0],B[1]); x3.stroke(); } } }
+    if (res && res.face) res.face.forEach(q => { if (q){ const A = pj(q); x3.fillStyle = '#ffd35c'; x3.fillRect(A[0]-1,A[1]-1,2,2); } }); };
+  const P = tri3.pts; if (!P) { extra(); return; } x3.globalAlpha = tri3.stale ? 0.3 : 1;
+  const gapCol = g => g < 2 ? '#5be28a' : g < 4 ? '#ffd35c' : '#ff9f1a';
+  if (conns){ x3.lineWidth = 3; for (const {start:a, end:b} of conns){ if (P[a] && P[b]){ const A = proj(toOut(P[a].p)), B = proj(toOut(P[b].p)); x3.strokeStyle = gapCol(Math.max(P[a].gap, P[b].gap)); x3.beginPath(); x3.moveTo(A[0],A[1]); x3.lineTo(B[0],B[1]); x3.stroke(); } } }
+  const seg = (a, b, col, dash) => { if (!(P[a] && P[b])) return; const A = proj(toOut(P[a].p)), B = proj(toOut(P[b].p)); x3.setLineDash(dash); x3.strokeStyle = col; x3.lineWidth = 2; x3.beginPath(); x3.moveTo(A[0],A[1]); x3.lineTo(B[0],B[1]); x3.stroke(); x3.setLineDash([]); };
+  seg(11, 12, '#ffffff', [6,4]); seg(23, 24, '#5cf0ff', [6,4]);                                  // shoulder line and the (level) hip line
+  if (P[11] && P[12] && P[23] && P[24]){ const mid = (a,b) => ({p: mul(add(P[a].p, P[b].p), .5)}); const S0 = proj(toOut(mid(11,12).p)), H0 = proj(toOut(mid(23,24).p)); x3.setLineDash([2,4]); x3.strokeStyle = '#888'; x3.lineWidth = 1.5; x3.beginPath(); x3.moveTo(S0[0],S0[1]); x3.lineTo(H0[0],H0[1]); x3.stroke(); x3.setLineDash([]); }   // torso midline
+  P.forEach(q => { if (q){ const A = proj(toOut(q.p)); x3.fillStyle = q.adj === 'hip' ? '#5cf0ff' : q.adj === 'arm' ? '#ff6bd6' : '#fff'; x3.beginPath(); x3.arc(A[0],A[1],q.adj ? 4.5 : 3.5,0,7); x3.fill(); } });
+  x3.globalAlpha = 1; extra();
+}
 /* ---------------------------------------------------------------- geometry readout + buttons */
 function geoInfo(){
   const CL = fitSphere(circPx(CAL.L)), CR = fitSphere(circPx(CAL.R)); if(!CL||!CR){ $('geo').textContent = 'rim circles do not describe spheres'; return null; }
   $('geo').textContent = `left ball ${len(CL).toFixed(1)} cm, right ${len(CR).toFixed(1)} cm from lens · spacing ${len(sub(CR,CL)).toFixed(1)} cm · f=${focalPx().toFixed(0)} px (${(+S.f35).toFixed(1)} mm) · head ${S.rigUp==='auto'?'auto':S.rigUp} · b${BUILD}`;
   return [CL, CR];
 }
+$('bAim').onclick = () => { aim = [null,null]; lostN = [0,0]; };
+$('bStats').onclick = () => { for (const o of [invStats, wStats]) for (const k in o) o[k] = [0,0]; };
+$('bShot').onclick = () => { const c = document.createElement('canvas'), s = S.viewSize; c.width = s*2; c.height = s*2; const x = c.getContext('2d');
+  x.drawImage($('woL'),0,0); x.drawImage($('woR'),s,0); x.drawImage($('xL'),0,s); x.drawImage($('xR'),s,s); const a = document.createElement('a'); a.href = c.toDataURL('image/png'); a.download = `views_${video.currentTime.toFixed(2)}s.png`; a.click(); };
+$('bDefault').onclick = () => useFile('raw-test-3.mp4').catch(er=>log('video: '+er.message));
 $('bFit').onclick = () => { if (!ready) return; resetCal(); setRims('searching…', 'bad'); log('searching for the balls…'); };
 // The main camera's focal length is about 24-27 mm-eq (video crop 22-30), so the automatic solve stays inside 20-32: a wildly wrong distance entry used to push it to the 60 mm limit and wreck the unwrap.
 const F_LO = 20, F_HI = 32;
@@ -673,14 +1282,14 @@ function solveF(d, blend=1){ let lo=F_LO, hi=F_HI; const old=Math.min(F_HI, Math
   const v=(lo+hi)/2, nf=Math.round((old+(v-old)*blend)*10)/10; S.f35=old; setSetting('f35', nf); if (v <= F_LO+0.3 || v >= F_HI-0.3) log(`focal length solve hit the ${v < 26 ? 'low' : 'high'} limit (${v.toFixed(1)} mm): check Camera→ball cm and the ball size (${S.ballMm} mm)`); else if (blend===1) log(`focal length solved: ${S.f35} mm eq for ${d} cm`); geoInfo(); }
 $('bSolve').onclick = () => { const d = parseFloat($('solveD').value); if(ready && d) solveF(d); };
 $('bReset').onclick = () => { localStorage.removeItem(STORE); location.reload(); };
-function onSetting(k){ if (['body','hands','face','poseModel','minConf'].includes(k)) ensureModels(); if (k==='oscHost'||k==='oscPort') pushOscTarget(); if (k==='wsUrl') { connectWS(); connectCal(); } if (k==='autoCal' || k==='calEngine') { resetCal(); setRims(S.autoCal ? 'starting…' : 'manual'); } if (['f35','ballMm'].includes(k)) geoInfo(); }
+function onSetting(k){ if (['steer','lvRight','lvDown','lvBack','rigUp'].includes(k)) aim = [null,null]; if (['headMargin','minVis'].includes(k)) { invStats.n=[0,0]; invStats.chk=[0,0]; invStats.bad=[0,0]; } if (['body','hands','face','poseModel','minConf','runWide'].includes(k)) { ensureModels(); wStats.n=[0,0]; wStats.hit=[0,0]; wStats.chk=[0,0]; wStats.bad=[0,0]; } if (k==='oscHost'||k==='oscPort') pushOscTarget(); if (k==='wsUrl') { connectWS(); connectCal(); } if (k==='autoCal' || k==='calEngine') { resetCal(); setRims(S.autoCal ? 'starting…' : 'manual'); } if (['f35','ballMm'].includes(k)) geoInfo(); }
 
 /* ---------------------------------------------------------------- automatic ball calibration (browser OpenCV.js, or OpenCV on the receiver) */
-let everLocked = false, calWs = null, calOpen = false, calLast = 0, calSent = 0, calBusy = false, bfBusy = false, bfLast = 0, manualUntil = 0, lockCount = 0, fSolved = false, calLocked = false;
+let everLocked = false, calWs = null, calOpen = false, calLast = 0, calSent = 0, calBusy = false, bfBusy = false, bfLast = 0, manualUntil = 0, lockCount = 0, fSolved = false, calLocked = false, rigFrozen = false, rigBuf = [];
 const calCanvas = document.createElement('canvas');
 const calActive = () => S.autoCal && performance.now() - calLast < 3000;
 function setRims(t, cls=''){ const e = $('pRims'); e.textContent = 'rims: ' + t; e.className = 'pill ' + cls; }
-function resetCal(){ bfTracker.reset(); try { if (calOpen) calWs.send('reset'); } catch(e){} lockCount = 0; fSolved = false; manualUntil = 0; calLocked = false; everLocked = false; }
+function resetCal(){ aim = [null,null]; lostN = [0,0]; try { resetHist(); } catch(e){} bfTracker.reset(); try { if (calOpen) calWs.send('reset'); } catch(e){} lockCount = 0; fSolved = false; manualUntil = 0; calLocked = false; everLocked = false; rigFrozen = false; rigBuf = []; }
 function connectCal(){
   try { if (calWs) { calWs.onclose = null; calWs.close(); } } catch(e){}
   calOpen = false; if (!S.wsUrl) return;
@@ -694,6 +1303,7 @@ function applyCal(m, engine){
   if (m.error) { setRims('error', 'bad'); log(m.error); return; }
   calLast = performance.now();
   if (performance.now() < manualUntil) return;
+  if (rigFrozen) { if (!S.rigLock || !S.autoCal) { rigFrozen = false; rigBuf = []; } else return; }   // the rig is rigid, so after the lock settles the circles stay put (re-estimating every frame jitters the geometry)
   calLocked = false;
   if (!m.L || !m.R) { setRims(m.state === 'error' ? 'error (no OpenCV)' : 'searching…', 'bad'); lockCount = 0; return; }
   if (m.state === 'locked') {
@@ -702,16 +1312,25 @@ function applyCal(m, engine){
     setRims(`locked ${m.L.score.toFixed(2)}/${m.R.score.toFixed(2)} · ${engine}`, 'ok');
   } else setRims(`held · ${engine}`, '');
   if (lockCount >= 3 && S.autoF && m.state === 'locked' && (!fSolved || lockCount % 6 === 0)) { const d = parseFloat($('solveD').value); if (d) { solveF(d, fSolved ? 0.5 : 1); fSolved = true; } }   // keeps re-solving (smoothed) so one bad first lock cannot leave the focal length wrong
+  if (S.rigLock && m.state === 'locked' && lockCount >= 8) {
+    rigBuf.push(['L','R'].map(k => ({cx:m[k].cx, cy:m[k].cy, r:m[k].r})));
+    if (rigBuf.length >= 24) {
+      const med = a => { const b = a.slice().sort((x,y)=>x-y); return b[b.length>>1]; };
+      ['L','R'].forEach((k,i) => ['cx','cy','r'].forEach(f => { CAL[k][f] = med(rigBuf.map(x => x[i][f])); }));
+      if (S.autoF) { const d = parseFloat($('solveD').value); if (d) { solveF(d, 1); fSolved = true; } }
+      rigFrozen = true; rigBuf = []; setRims(`frozen · ${engine}`, 'ok'); log('ball positions frozen (median of the last 24 locks); press Re-detect balls to search again'); save();
+    }
+  }
   if (lockCount % 10 === 0) save();
 }
 function calTick(){
-  if (!S.autoCal || !ready || video.readyState < 2) return;
+  if (!S.autoCal || rigFrozen || !ready || video.readyState < 2) return;
   const now = performance.now(); if (now < manualUntil) return;
   const useRx = S.calEngine === 'receiver' || (S.calEngine === 'auto' && calOpen);
   if (useRx) {
     if (!calOpen) return; if (calBusy && now - calSent > 3000) calBusy = false;
     if (calBusy || now - calSent < 1000 / S.autoRate) return;
-    const long = 960, s = long / Math.max(VW, VH); calCanvas.width = Math.round(VW * s); calCanvas.height = Math.round(VH * s); calCanvas.getContext('2d').drawImage(video, 0, 0, calCanvas.width, calCanvas.height);
+    const long = 960, s = long / Math.max(VW, VH); calCanvas.width = Math.round(VW * s); calCanvas.height = Math.round(VH * s); calCanvas.getContext('2d').drawImage(srcC, 0, 0, calCanvas.width, calCanvas.height);
     calBusy = true; calSent = now;
     calCanvas.toBlob(b => { if (b && calOpen) b.arrayBuffer().then(buf => calWs.send(buf)); else calBusy = false; }, 'image/jpeg', 0.8);
   } else {
@@ -740,7 +1359,7 @@ function drawFS(){
   if (fsc.width !== cw || fsc.height !== ch) { fsc.width = cw; fsc.height = ch; }
   fsx.fillStyle = '#000'; fsx.fillRect(0, 0, cw, ch); if (!ready) return;
   const sc = Math.min(cw / VW, ch / VH), ox = (cw - VW * sc) / 2, oy = (ch - VH * sc) / 2; fsT = {sc, ox, oy};
-  try { fsx.drawImage(video, ox, oy, VW * sc, VH * sc); } catch(e){}
+  try { fsx.drawImage(srcC, ox, oy, VW * sc, VH * sc); } catch(e){}
   const col = calLocked ? ['#5cf0a8', '#5cf0a8'] : ['#ffb85c', '#ffb85c'];
   fsx.lineWidth = Math.max(3, 3 * dpr); fsx.font = `600 ${Math.round(18 * dpr)}px system-ui,sans-serif`;
   if (!calShow()) { fsx.fillStyle = '#fff'; fsx.font = `600 ${Math.round(24 * dpr)}px system-ui,sans-serif`; fsx.textAlign = 'center'; fsx.fillText('Looking for the two balls…', cw / 2, ch * 0.45); fsx.textAlign = 'left'; }
@@ -760,23 +1379,23 @@ function drawFS(){
 }
 
 /* ---------------------------------------------------------------- main loop */
-let frameNo = 0, lastT = 0, fpsAcc = [], busy = false, lastRes = {pose:null,hands:[],face:null}, lastDet = [{},{}], lastBytesT = performance.now();
+let lastBases = [null,null], frameNo = 0, lastT = 0, fpsAcc = [], busy = false, lastRes = {pose:null,hands:[],face:null}, lastDet = [{},{}], lastBytesT = performance.now();
 function tick(){
   setTimeout(tick, 4);       // timer, not rAF: keeps running when the tab is backgrounded or the screen is dim
   if (!ready || busy || video.readyState < 2) { if (ready) drawOverlay(); if (fsOn) drawFS(); return; }
   const now = performance.now(); if (now - lastT < 1000/S.fps - 2) { return; }
-  busy = true; const t0 = now; lastT = now;
+  busy = true; const t0 = now; lastT = now; drawSrc();
   try {
     const CL = fitSphere(circPx(CAL.L)), CR = fitSphere(circPx(CAL.R));
     if (CL && CR){
-      const bases = renderViews(CL, CR); const t1 = performance.now();
+      const bases = renderViews(CL, CR); lastBases = bases; const t1 = performance.now();
       const res = runTracking(CL, CR, bases, performance.now()); lastRes = res; lastDet = res.p2;
-      emit(res, res.p2, S.viewSize);
+      calCheck(CL, CR); emit(res, res.p2, S.viewSize); updateTri3(res, [CL, CR]); update3dUI();
       const n3 = (res.pose||[]).filter(Boolean).length + res.hands.reduce((s,h)=>s+h.pts.filter(Boolean).length,0) + (res.face||[]).filter(Boolean).length;
-      $('pPts').textContent = `3D: ${n3} pts`; $('pLat').textContent = `${(performance.now()-t0).toFixed(0)} ms (track ${(performance.now()-t1).toFixed(0)})`;
+      $('pPts').textContent = `3D: ${n3} pts${res.ref ? ' · scale ×' + res.ref.info.k.toFixed(2) : res.note ? ' · ' + res.note : ''}`; $('pLat').textContent = `${(performance.now()-t0).toFixed(0)} ms (track ${(performance.now()-t1).toFixed(0)})`;
       if (frameNo % 6 === 0) geoInfo();
     }
-    drawOverlay(); drawViews(lastDet, lastRes, S.viewSize); draw3d(lastRes); if (fsOn) drawFS();
+    calDraw(); drawOverlay(); drawViews(lastDet, lastRes, S.viewSize); drawStages(CL, CR); drawPano(lastDet); draw3d(lastRes); if (fsOn) drawFS();
     fpsAcc.push(now); fpsAcc = fpsAcc.filter(t => now - t < 1000); $('pFps').textContent = `${fpsAcc.length} fps`;
     frameNo++;
   } catch(e){ log('frame error: ' + (e.message||e)); console.error(e); }
@@ -797,7 +1416,7 @@ const q0 = new URLSearchParams(location.search);
 if (!q0.get('video')) startRear();           // ask for the rear camera as soon as the page opens
 const q = new URLSearchParams(location.search);
 if (q.get('video')) useFile(q.get('video')).catch(e=>log('video: '+e.message));
-window.__mecap = {S, CAL, get cal(){ return {open:calOpen, active:calActive(), lock:lockCount, f:fSolved}; }, get res(){return lastRes}, get det(){return lastDet}, fitSphere, circPx};
+window.__mecap = {toOut, rigRight: () => rigRight(), getRIGU: () => RIGU, calib, calSolve, calFrame, calStart, bcalOpen, S, CAL, get cal(){ return {open:calOpen, active:calActive(), lock:lockCount, f:fSolved}; }, get res(){return lastRes}, get det(){return lastDet}, fitSphere, circPx, viewBasis, pixelRay, triangulate, S2: S};
 </script>
 </body>
 </html>
