@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>MeCap 3D view (Stage 4)</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  html,body{margin:0;height:100%;background:#15171b;color:#e6e8ea;font:13px system-ui,sans-serif;display:flex;flex-direction:column}
+  h2{margin:0;padding:8px 12px 2px;font-size:15px;letter-spacing:.03em;text-transform:uppercase}
+  .row{display:flex;gap:16px;padding:2px 12px 8px;flex-wrap:wrap}
+  #a{font-weight:600} #b{color:#8b939c}
+  canvas{flex:1;min-height:0;width:100%;background:#000;cursor:grab}
+</style></head><body>
+<h2>Stage 4 · 3D (landmarks triangulated from the two balls; drag to orbit)</h2>
+<div class="row"><span id="a">connecting…</span><span id="b"></span></div>
+<canvas id="c"></canvas>
+<script>
+// A copy of Stage 4 from index.html: same projection, floor grid, axes, ball circles, bone colours (by ray gap), shoulder / hip lines,
+// torso midline and point colours (cyan = levelled hip, pink = arm-bone fixed). The page sends the data over the receiver's /view socket.
+const cv = document.getElementById('c'), x3 = cv.getContext('2d'), A = document.getElementById('a'), B = document.getElementById('b');
+let oy = 0, op = .15, drag = null, F = null, lastMsg = 0;
+function fit(){ cv.width = cv.clientWidth * (devicePixelRatio || 1); cv.height = cv.clientHeight * (devicePixelRatio || 1); } addEventListener('resize', fit); fit();
+cv.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => { if (!drag) return; oy += (e.clientX - drag[0]) * .01; op = Math.max(-1.4, Math.min(1.4, op + (e.clientY - drag[1]) * .01)); drag = [e.clientX, e.clientY]; });
+cv.addEventListener('pointerup', () => drag = null);
+cv.addEventListener('dblclick', () => { oy = 0; op = .15; });
+const FALLBACK_CONNS = [[0,1],[1,2],[2,3],[3,7],[0,4],[4,5],[5,6],[6,8],[9,10],[11,12],[11,13],[13,15],[15,17],[15,19],[15,21],[17,19],[12,14],[14,16],[16,18],[16,20],[16,22],[18,20],[11,23],[12,24],[23,24],[23,25],[24,26],[25,27],[26,28],[27,29],[28,30],[29,31],[30,32],[27,31],[28,32]];
+const add = (a, b) => a.map((v, i) => v + b[i]), mul = (a, k) => a.map(v => v * k);
+function draw(){
+  const W = cv.width, H = cv.height; x3.fillStyle = '#000'; x3.fillRect(0, 0, W, H);
+  const ctr = [0, -0.35, 0.3], D = 1.6, f = H * 0.95;
+  const proj = q => { let [x, y, z] = q; x -= ctr[0]; y -= ctr[1]; z -= ctr[2]; const c = Math.cos(oy), s = Math.sin(oy), x1 = x * c + z * s, z1 = -x * s + z * c, cp = Math.cos(op), sp = Math.sin(op), y1 = y * cp - z1 * sp, z2 = y * sp + z1 * cp;
+    const k = f / Math.max(0.2, D - z2); return [W / 2 + x1 * k, H / 2 - y1 * k, k]; };
+  x3.strokeStyle = '#1d2630'; x3.lineWidth = 1;
+  for (let i = -4; i <= 4; i++) for (const [a, b] of [[[i * .25, -1.2, -1], [i * .25, -1.2, 1]], [[-1, -1.2, i * .25], [1, -1.2, i * .25]]]){ const P = proj(a), Q = proj(b); x3.beginPath(); x3.moveTo(P[0], P[1]); x3.lineTo(Q[0], Q[1]); x3.stroke(); }
+  const axis = (v, col, t) => { const P = proj([0, 0, 0]), Q = proj(v); x3.strokeStyle = col; x3.lineWidth = 2; x3.beginPath(); x3.moveTo(P[0], P[1]); x3.lineTo(Q[0], Q[1]); x3.stroke(); x3.fillStyle = col; x3.font = '12px sans-serif'; x3.fillText(t, Q[0] + 4, Q[1]); };
+  axis([.2, 0, 0], '#f55', 'x'); axis([0, .2, 0], '#5f5', 'y'); axis([0, 0, .2], '#58f', 'z');
+  if (F && F.Cs) [['#5cc8ff', 'L'], ['#ffb85c', 'R']].forEach(([col, t], i) => { const q = proj(F.Cs[i]); x3.strokeStyle = col; x3.lineWidth = 3; x3.beginPath(); x3.arc(q[0], q[1], q[2] * (F.ballMm || 60) / 2000, 0, 7); x3.stroke(); x3.fillStyle = col; x3.fillText(t, q[0] - 4, q[1] - q[2] * 0.05); });
+  const P = F && F.pts;
+  if (P){
+    x3.globalAlpha = F.stale ? 0.3 : 1;
+    const gapCol = g => g < 2 ? '#5be28a' : g < 4 ? '#ffd35c' : '#ff9f1a', pt = i => [P[i][0], P[i][1], P[i][2]];
+    x3.lineWidth = 3; for (const [a, b] of (F.conns || FALLBACK_CONNS)){ if (P[a] && P[b]){ const S0 = proj(pt(a)), E0 = proj(pt(b)); x3.strokeStyle = gapCol(Math.max(P[a][3], P[b][3])); x3.beginPath(); x3.moveTo(S0[0], S0[1]); x3.lineTo(E0[0], E0[1]); x3.stroke(); } }
+    const seg = (a, b, col, dash) => { if (!(P[a] && P[b])) return; const S0 = proj(pt(a)), E0 = proj(pt(b)); x3.setLineDash(dash); x3.strokeStyle = col; x3.lineWidth = 2; x3.beginPath(); x3.moveTo(S0[0], S0[1]); x3.lineTo(E0[0], E0[1]); x3.stroke(); x3.setLineDash([]); };
+    seg(11, 12, '#ffffff', [6, 4]); seg(23, 24, '#5cf0ff', [6, 4]);
+    if (P[11] && P[12] && P[23] && P[24]){ const S0 = proj(mul(add(pt(11), pt(12)), .5)), H0 = proj(mul(add(pt(23), pt(24)), .5)); x3.setLineDash([2, 4]); x3.strokeStyle = '#888'; x3.lineWidth = 1.5; x3.beginPath(); x3.moveTo(S0[0], S0[1]); x3.lineTo(H0[0], H0[1]); x3.stroke(); x3.setLineDash([]); }
+    P.forEach(q => { if (q){ const S0 = proj([q[0], q[1], q[2]]); x3.fillStyle = q[4] === 'hip' ? '#5cf0ff' : q[4] === 'arm' ? '#ff6bd6' : '#fff'; x3.beginPath(); x3.arc(S0[0], S0[1], q[4] ? 4.5 : 3.5, 0, 7); x3.fill(); } });
+    x3.globalAlpha = 1;
+  }
+  requestAnimationFrame(draw);
+}
+draw();
+function connect(){
+  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/view');
+  ws.onopen = () => { if (!lastMsg) A.textContent = 'connected, waiting for the page to send frames…'; };
+  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.cmd !== 'view') return; F = m; lastMsg = performance.now(); A.textContent = m.stale ? 'holding last good skeleton' : m.t3a; B.textContent = m.t3b; };
+  ws.onclose = () => { A.textContent = 'disconnected, retrying…'; setTimeout(connect, 1000); };
+}
+connect();
+setInterval(() => { if (lastMsg && performance.now() - lastMsg > 2000) A.textContent = 'no frames (is the page running with its source on?)'; }, 1000);
+</script></body></html>

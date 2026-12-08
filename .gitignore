@@ -6,3 +6,8 @@ IMG_*.jpeg
 IMG_*.jpg
 IMG_*.mov
 output/
+
+# test recordings (show your face)
+captures/
+*.mp4
+*.webm

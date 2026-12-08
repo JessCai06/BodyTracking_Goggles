@@ -94,6 +94,7 @@
   <span class="pill" id="pDetWR">wide R: -</span>
   <span class="pill" id="pInvL">inv L -</span>
   <span class="pill" id="pInvR">inv R -</span>
+  <span class="pill" id="pCon">contrast: -</span>
   <span class="pill" id="pCal">body cal: -</span>
   <button id="bCal">Body calibration</button>
   <button class="primary" id="bFsH" style="margin-left:auto">⛶ Full-screen calibration</button>
@@ -242,6 +243,7 @@
 <div id="fs" hidden>
   <canvas id="fsc"></canvas>
   <div id="fsTxt"></div>
+  <button id="cRec" style="position:absolute;right:12px;bottom:max(10px,env(safe-area-inset-bottom));padding:14px 18px;font:600 16px system-ui;border:2px solid #fff;border-radius:12px;background:#b22;color:#fff">● Record raw clip (5 s countdown)</button>
   <button id="fsX" aria-label="Exit full screen">✕</button>
   <div id="fsHint">Exit: ✕, double-tap, or Esc · drag a circle to override</div>
 </div>
@@ -252,14 +254,18 @@ const SCHEMA = [
   {g:'Frame rate'},
   {k:'fps', l:'Target fps', t:'range', min:1, max:60, step:1, def:30},
   {k:'camRes', l:'Capture size', t:'select', opts:['1280x720','1920x1080','3840x2160'], def:'1920x1080'},
+  {g:'Video input'},
+  {k:'autoContrast', l:'Boost contrast of flat video', t:'check', def:true},
+  {k:'contrastMin', l:'Boost below contrast (luma std)', t:'range', min:20, max:90, step:1, def:45},
+  {k:'contrastMax', l:'Max contrast boost ×', t:'range', min:1.05, max:2, step:0.05, def:1.4},
   {g:'Tracking'},
   {k:'body', l:'Body', t:'check', def:true},
   {k:'hands', l:'Hands', t:'check', def:false},
   {k:'face', l:'Face', t:'check', def:false},
   {k:'poseModel', l:'Body model', t:'select', opts:['lite','full','heavy'], def:'full'},
   {k:'minConf', l:'Min detect conf', t:'range', min:0.1, max:0.95, step:0.05, def:0.3},
-  {k:'minVis', l:'Min joint vis.', t:'range', min:0.1, max:0.95, step:0.05, def:0.5},
-  {k:'maxGap', l:'Max ray gap cm', t:'range', min:0.5, max:20, step:0.5, def:10},
+  {k:'minVis', l:'Min joint vis.', t:'range', min:0.1, max:0.95, step:0.05, def:0.35},
+  {k:'maxGap', l:'Max ray gap cm', t:'range', min:0.5, max:20, step:0.5, def:16},
   {k:'maxDist', l:'Max distance cm', t:'range', min:50, max:1000, step:10, def:250},
   {g:'Unwrapped view (what the models see)'},
   {k:'viewSize', l:'View size px', t:'range', min:256, max:1024, step:64, def:512},
@@ -278,23 +284,35 @@ const SCHEMA = [
   {k:'maskOther', l:'Hide the other ball in each view', t:'check', def:true},
   {g:'Steered person crop (replaces the level view when on)'},
   {k:'steer', l:'Steer crop onto the person', t:'check', def:true},
-  {k:'steerFov', l:'Crop field of view °', t:'range', min:50, max:140, step:1, def:100},
-  {k:'steerFollow', l:'Follow the person', t:'check', def:true},
+  {k:'fixSwap', l:'Fix left/right label swaps between the two balls (use the pairing whose rays meet; no measured gain yet)', t:'check', def:false},
+  {k:'armPrior', l:'Use the pose model own 3D arm guess (worldLandmarks) to pick between the two possible elbow / wrist spots', t:'check', def:false},
+  {k:'priorOnly', l:'Arm joint not seen by both balls: use the pose model 3D arm guess', t:'check', def:false},
+  {k:'singleView', l:'Place an arm joint seen by only one ball (on the bone-length sphere around its parent; experimental: adds arms but most point the wrong way)', t:'check', def:false},
+  {k:'cropProj', l:'Person-crop projection (fisheye = equidistant, stereo = stereographic: wide like fisheye but keeps local shapes)', t:'select', opts:['fisheye','stereo','perspective'], def:'fisheye'},
+  {k:'aimMode', l:'Fixed crop aims at', t:'select', opts:['default','torso'], def:'torso'},
+  {k:'aimDown', l:'Torso aim: cm below the lens', t:'range', min:0, max:80, step:1, def:40},
+  {k:'aimBack', l:'Torso aim: cm behind the lens', t:'range', min:-20, max:40, step:1, def:12},
+  {k:'fishFov', l:'Fisheye crop field of view °', t:'range', min:120, max:230, step:5, def:200},
+  {k:'steerFov', l:'Crop field of view ° (perspective projection)', t:'range', min:50, max:140, step:1, def:100},
+  {k:'steerKey', l:'Crop perspective shift (shrinks the top, magnifies the bottom)', t:'range', min:0, max:0.6, step:0.05, def:0.2},
+  {k:'steerFollow', l:'Follow the person (off = the crop stays fixed and does not pan or roll)', t:'check', def:false},
   {k:'steerSmooth', l:'Follow smoothing', t:'range', min:0.05, max:1, step:0.05, def:0.5},
   {k:'steerLost', l:'Frames lost before re-centre', t:'range', min:2, max:90, step:1, def:15},
   {k:'rejectInv', l:'Reject inverted poses (face below shoulders)', t:'check', def:true},
-  {k:'headMargin', l:'Head above shoulders by (view fraction)', t:'range', min:0, max:0.2, step:0.005, def:0.02},
+  {k:'headMargin', l:'Head above shoulders by (view fraction)', t:'range', min:-0.05, max:0.2, step:0.005, def:0},
   {k:'showPano', l:'Show panorama of each ball', t:'check', def:true},
-  {k:'runWide', l:'Run stage 2 (wide view, display only)', t:'check', def:true},
+  {k:'runWide', l:'Run stage 2 (wide view; also the fallback for stage 3)', t:'check', def:true},
+  {k:'wideFallback', l:'Use the wide view when the steered crop finds no upright pose', t:'check', def:true},
   {k:'showSkel', l:'Skeleton lines', t:'check', def:true},
   {k:'showAll33', l:'All 33 landmarks', t:'check', def:true},
   {k:'showGrid', l:'Angle grid (15°)', t:'check', def:false},
   {k:'showCross', l:'View centre cross', t:'check', def:false},
   {g:'3D body refinement (measured body)'},
-  {k:'requireCal', l:'Require body calibration', t:'check', def:true},
+  {k:'requireCal', l:'Require body calibration', t:'check', def:false},
   {k:'calLock', l:'Use calibrated scale', t:'check', def:true},
   {k:'refine', l:'Refine 3D with body measurements', t:'check', def:true},
   {k:'shoulderCm', l:'Shoulder width cm', t:'num', def:42},
+  {k:'lockShoulder', l:'Force the shoulders to exactly this width (not solved per frame)', t:'check', def:true},
   {k:'wingspanCm', l:'Wingspan cm (fingertip to fingertip)', t:'num', def:175},
   {k:'scaleToShoulder', l:'Scale skeleton to shoulder width', t:'check', def:true},
   {k:'dropLegs', l:'Delete leg data', t:'check', def:true},
@@ -324,11 +342,14 @@ const SCHEMA = [
   {k:'wsUrl', l:'Bridge URL', t:'text', def:''},
 ];
 const DEF_CAL = {L:{cx:0.322, cy:0.158, r:0.194}, R:{cx:0.739, cy:0.157, r:0.181}}; // fractions of frame width
-const BUILD = '12-07d';
-const STORE = 'mecap.v7';
+const BUILD = '12-08o';
+const STORE = 'mecap.v8';
 let S = {}, CAL = JSON.parse(JSON.stringify(DEF_CAL));
 try { const j = JSON.parse(localStorage.getItem(STORE) || '{}'); S = j.S || {}; if (j.CAL) CAL = j.CAL; } catch(e){}
 for (const f of SCHEMA) if (f.k && S[f.k] === undefined) S[f.k] = f.def;
+if (!S._reqCalOff) { S.requireCal = false; S._reqCalOff = true; } // one-time: calibration is optional now; typed measurements are used
+if (!S._staticCrop) { S.steerFollow = false; S._staticCrop = true; } // one-time: the person-centred crop is static by default (it used to pan and roll with the person)
+if (!S._best0808) { Object.assign(S, {cropProj:'fisheye', fishFov:200, aimMode:'torso', steerKey:0.2, steerFollow:false, fixSwap:false, singleView:false, armPrior:false, priorOnly:false}); S._best0808 = true; } // one-time: best-tested crop (fisheye 200, aimed at the torso, 0.2 shift)
 // A static host (GitHub Pages etc.) cannot run the OSC bridge, so there the bridge URL must be typed in.
 const onStaticHost = /(github\.io|githubusercontent\.com|pages\.dev|netlify\.app|vercel\.app)$/.test(location.hostname);
 if (onStaticHost && S.wsUrl && S.wsUrl.includes(location.host)) S.wsUrl = '';
@@ -419,8 +440,7 @@ function viewBasis(C, yawDeg, pitchDeg){
 }
 function mirrorPoint(C, R, v){ let d = nrm(C), p = C; for (let i=0;i<12;i++){ const n = nrm(sub(v,d)); p = add(C, mul(n,R)); d = nrm(p); } return p; }
 function pixelRay(C, basis, px, py, size){            // pixel in unwrapped view -> {o: point on ball, v: outgoing direction}
-  const half = Math.tan(rad(viewFov())/2), u = ((px+.5)/size*2-1)*half + (basis.uo||0), w = -((py+.5)/size*2-1)*half + (basis.wo||0);
-  const v = nrm(add(add(basis.look, mul(basis.vR,u)), mul(basis.vU,w)));
+  const v = rayDir(basis, Math.tan(rad(viewFov())/2), (px+.5)/size, (py+.5)/size);
   return {o: mirrorPoint(C, S.ballMm/20, v), v};
 }
 function triangulate(r1, r2){
@@ -439,7 +459,28 @@ function applyCrop(c){
   VW = srcC.width = crop.w; VH = srcC.height = crop.h; LN = Math.max(VW, VH); $('ov').width = VW; $('ov').height = VH; resetCal(); drawSrc(); geoInfo();
 }
 for (const id of ['cx','cy','cw','ch']) $(id).addEventListener('change', () => applyCrop({x:+$('cx').value, y:+$('cy').value, w:+$('cw').value, h:+$('ch').value}));
-function drawSrc(){ if (srcC.width) try { srcX.drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, crop.w, crop.h); } catch(e){} }
+/* Contrast guard: every stage reads srcC, so a flat (low-contrast) video is stretched a little right here, before the ball finder, the unwrap and the pose models see it.
+   Contrast = standard deviation of luma (0-255) of the cropped frame, smoothed; below contrastMin the gain rises toward contrastMin/std, capped at contrastMax. */
+const cm = {std: 0, gain: 1, n: 0, small: document.createElement('canvas'), lut: null, lutG: 0};
+const CF = 'filter' in CanvasRenderingContext2D.prototype;
+function measureContrast(){
+  const c = cm.small, w = 64, h = Math.max(8, Math.round(64 * crop.h / crop.w)); c.width = w; c.height = h; const x = c.getContext('2d', {willReadFrequently:true});
+  try { x.drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, w, h); const d = x.getImageData(0, 0, w, h).data; let s = 0, s2 = 0, n = w*h;
+    for (let i = 0; i < d.length; i += 4){ const l = 0.299*d[i] + 0.587*d[i+1] + 0.114*d[i+2]; s += l; s2 += l*l; }
+    const std = Math.sqrt(Math.max(0, s2/n - (s/n)**2)); cm.std = cm.std ? 0.8*cm.std + 0.2*std : std; } catch(e){ return; }
+  const want = S.autoContrast && cm.std > 1 && cm.std < S.contrastMin ? Math.min(S.contrastMax, S.contrastMin / cm.std) : 1;
+  cm.gain = Math.abs(want - cm.gain) < 0.02 ? want : 0.8*cm.gain + 0.2*want;
+  const e = $('pCon'); if (e){ e.textContent = `contrast ${cm.std.toFixed(0)}${cm.gain > 1.01 ? ' → boosted ×' + cm.gain.toFixed(2) : ' ok'}`; e.className = 'pill ' + (cm.gain > 1.01 ? 'warn' : 'ok'); }
+}
+function lutContrast(g){                                   // browsers without canvas filters (Safari): same curve through a lookup table
+  if (cm.lutG !== g){ cm.lut = new Uint8ClampedArray(256); for (let i = 0; i < 256; i++) cm.lut[i] = (i - 127.5)*g + 127.5; cm.lutG = g; }
+  const im = srcX.getImageData(0, 0, srcC.width, srcC.height), d = im.data, L = cm.lut; for (let i = 0; i < d.length; i += 4){ d[i] = L[d[i]]; d[i+1] = L[d[i+1]]; d[i+2] = L[d[i+2]]; } srcX.putImageData(im, 0, 0);
+}
+function drawSrc(){ if (!srcC.width) return; if (cm.n++ % 8 === 0) measureContrast();
+  try { const g = cm.gain, boost = g > 1.01;
+    if (boost && CF) srcX.filter = `contrast(${g.toFixed(3)})`;
+    srcX.drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, crop.w, crop.h);
+    if (boost && CF) srcX.filter = 'none'; else if (boost) lutContrast(g); } catch(e){} }
 function autoCrop(){                      // black bars: per-row / per-column MEDIAN brightness, so sparse white UI text does not count as image
   const W = video.videoWidth, H = video.videoHeight, s = 0.25, w = Math.round(W*s), h = Math.round(H*s);
   const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', {willReadFrequently:true}); x.drawImage(video, 0, 0, w, h);
@@ -461,11 +502,13 @@ $('bFull').onclick = () => video.videoWidth && applyCrop({x:0,y:0,w:video.videoW
 /* ---------------------------------------------------------------- WebGL unwrap */
 const gl = document.createElement('canvas').getContext('webgl', {preserveDrawingBuffer:false, antialias:false});
 const VS = `attribute vec2 a; varying vec2 vUv; void main(){ vUv=a*.5+.5; gl_Position=vec4(a,0.,1.); }`;
-const FS = `precision highp float; varying vec2 vUv; uniform sampler2D uTex; uniform vec2 uRes, uC0, uOff; uniform float uF, uR, uHalf, uMode; uniform vec4 uOther;
+const FS = `precision highp float; varying vec2 vUv; uniform sampler2D uTex; uniform vec2 uRes, uC0, uOff; uniform float uF, uR, uHalf, uMode, uKey, uFish, uProj; uniform vec4 uOther;
 uniform vec3 uC, uLook, uRight, uUp, uSFwd, uSUp, uSRight; uniform vec4 uMask; uniform float uMaskOn;
  void main(){ vec3 v;
   if (uMode>0.5) { float lon=(vUv.x*2.-1.)*3.14159265, lat=(vUv.y*2.-1.)*1.5707963; v=normalize(cos(lat)*sin(lon)*uRight+sin(lat)*uUp+cos(lat)*cos(lon)*uLook); }
-  else { vec2 t=(vUv*2.-1.)*uHalf+uOff; v=normalize(uLook+t.x*uRight+t.y*uUp); }
+  else { vec2 xy=vUv*2.-1.; float q=1.-uKey*xy.y;
+    if (uFish>0.) { vec2 a=xy/q; float rr=length(a); float th=uProj>0.5 ? 2.*atan(rr*tan(uFish*.5)) : rr*uFish; vec2 dd=rr>1e-6 ? a/rr : vec2(0.); v=normalize(cos(th)*uLook+sin(th)*(dd.x*uRight+dd.y*uUp)); }   // equidistant fisheye: angle from the aim grows linearly with distance from the centre
+    else { vec2 t=xy*uHalf/q+uOff; v=normalize(uLook+t.x*uRight+t.y*uUp); } }
   vec3 cn=normalize(uC), d=cn, p=uC, n=vec3(0.);
   for(int i=0;i<12;i++){ n=normalize(v-d); p=uC+uR*n; d=normalize(p); }
   if (dot(v,cn)>0.9902 || dot(n,d)>=0.0 || p.z<=0.) { gl_FragColor=vec4(0.,0.,0.,1.); return; }
@@ -481,7 +524,7 @@ function initGL(){
   prog=gl.createProgram(); gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS)); gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS)); gl.linkProgram(prog); gl.useProgram(prog);
   const buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
   const loc=gl.getAttribLocation(prog,'a'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
-  for (const n of ['uTex','uRes','uC0','uF','uR','uHalf','uMode','uC','uLook','uRight','uUp','uSFwd','uSUp','uSRight','uMask','uMaskOn','uOff','uOther']) uni[n]=gl.getUniformLocation(prog,n);
+  for (const n of ['uTex','uRes','uC0','uF','uR','uHalf','uMode','uKey','uFish','uProj','uC','uLook','uRight','uUp','uSFwd','uSUp','uSRight','uMask','uMaskOn','uOff','uOther']) uni[n]=gl.getUniformLocation(prog,n);
   tex=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,tex);
   for (const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,k,v);
 }
@@ -489,11 +532,14 @@ const vL=$('vL'), vR=$('vR'), cL=vL.getContext('2d'), cR=vR.getContext('2d');
 // ---- steering (person-centred crop): aim = unit direction (camera frame) each ball's virtual camera looks along
 let aim = [null,null], lostN = [0,0];
 const bodyPoint = () => add(add(mul(rigRight(), S.lvRight), mul(RIGU, -S.lvDown)), [0,0,-S.lvBack]);
-const defaultAim = (C, i) => (S.calib && S.calib.aim && S.calib.aim[i] && calib.ok) ? S.calib.aim[i] : nrm(sub(bodyPoint(), C));
+const torsoPoint = () => add(mul(RIGU, -S.aimDown), [0,0,-S.aimBack]);                // middle of the torso, straight below the lens
+const defaultAim = (C, i) => (S.calib && S.calib.aim && S.calib.aim[i] && calib.ok) ? S.calib.aim[i] : nrm(sub(S.aimMode === 'torso' ? torsoPoint() : bodyPoint(), C));
 const aimFor = (i, C) => aim[i] || (aim[i] = defaultAim(C, i));
-function steerBasis(look){ let up = sub(RIGU, mul(look, dot(RIGU, look))); if (len(up) < 1e-3) up = [0,0,1]; up = nrm(up); const vR = cross(look, up), vU = cross(vR, look); return {look, vR, vU}; }
+function steerBasis(look){ let up = sub(RIGU, mul(look, dot(RIGU, look))); if (len(up) < 1e-3) up = [0,0,1]; up = nrm(up); const vR = cross(look, up), vU = cross(vR, look); return {look, vR, vU, key: S.steerKey || 0, fish: S.cropProj === 'perspective' ? 0 : rad(S.fishFov)/2, proj: S.cropProj === 'stereo' ? 1 : 0}; }
 function panoBasis(){ const look=[0,0,-1], up=RIGU, vR=cross(look, up), vU=cross(vR, look); return {look, vR, vU}; }
-const rayDir = (b, half, nx, ny) => nrm(add(add(b.look, mul(b.vR, (nx*2-1)*half + (b.uo||0))), mul(b.vU, -(ny*2-1)*half + (b.wo||0))));
+const rayDir = (b, half, nx, ny) => { const X = nx*2-1, Y = -(ny*2-1), q = 1 - (b.key||0)*Y;
+  if (b.fish){ const ax = X/q, ay = Y/q, rr = Math.hypot(ax, ay), th = b.proj === 1 ? 2*Math.atan(rr*Math.tan(b.fish/2)) : rr*b.fish, k = rr > 1e-9 ? Math.sin(th)/rr : 0; return nrm(add(mul(b.look, Math.cos(th)), add(mul(b.vR, ax*k), mul(b.vU, ay*k)))); }   // b.fish: half-angle (rad) of an equidistant fisheye crop
+  return nrm(add(add(b.look, mul(b.vR, X*half/q + (b.uo||0))), mul(b.vU, Y*half/q + (b.wo||0)))); };   // b.key: keystone (top rows sample a wider angle = shrunk, bottom rows a narrower one = magnified)
 const lonLat = v => { const pb = panoBasis(); return [Math.atan2(dot(v,pb.vR), dot(v,pb.look)), Math.asin(Math.max(-1,Math.min(1,dot(v,pb.vU))))]; };
 function personDir(det, b, half){          // torso only: face points would pull the crop onto the headset
   const vis = l => l.visibility ?? 1; const ids = [11,12,23,24,13,14].filter(j => vis(det[j]) >= S.minVis);
@@ -517,7 +563,7 @@ function renderViews(CL, CR){
   [[CL,0],[CR,1]].forEach(([C,i]) => {
     const b = S.steer ? steerBasis(aimFor(i, C)) : viewBasis(C, S.yaw, S.pitch); out.push(b);
     gl.uniform1f(uni.uMode, 0); gl.uniform1f(uni.uHalf, Math.tan(rad(viewFov())/2));
-    gl.uniform2f(uni.uOff, b.uo||0, b.wo||0);
+    gl.uniform2f(uni.uOff, b.uo||0, b.wo||0); gl.uniform1f(uni.uKey, b.key||0); gl.uniform1f(uni.uFish, b.fish||0); gl.uniform1f(uni.uProj, b.proj||0);
     { const Co = i ? CL : CR, dv = sub(Co, C), dist = len(dv), dl = Math.asin(Math.min(1, (S.ballMm/20)/dist)) + rad(4); const nd = mul(dv, 1/dist);
       gl.uniform4f(uni.uOther, nd[0], nd[1], nd[2], S.maskOther ? Math.cos(dl) : 2); }
     const sf = sphereFrame(C); gl.uniform3fv(uni.uSFwd, sf.fwd); gl.uniform3fv(uni.uSUp, sf.up); gl.uniform3fv(uni.uSRight, sf.right);
@@ -525,6 +571,7 @@ function renderViews(CL, CR){
     gl.viewport(i*s,0,s,s); gl.uniform3fv(uni.uC,C); gl.uniform3fv(uni.uLook,b.look); gl.uniform3fv(uni.uRight,b.vR); gl.uniform3fv(uni.uUp,b.vU);
     gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
   });
+  gl.uniform1f(uni.uKey, 0); gl.uniform1f(uni.uFish, 0);
   cL.drawImage(gl.canvas,0,0,s,s,0,0,s,s); cR.drawImage(gl.canvas,s,0,s,s,0,0,s,s);
   if (S.runWide){                                                 // stage 2: the fixed wide window, display + detection only
     const wh = Math.tan(rad(S.levelView ? S.lvFov : S.fov)/2); gl.uniform1f(uni.uMode, 0); gl.uniform1f(uni.uHalf, wh);
@@ -762,7 +809,7 @@ function smooth3d(P){
 }
 const med = a => { const b = a.slice().sort((x,y)=>x-y); return b[b.length>>1]; };
 const pushH = (arr, v, n=90) => { arr.push(v); if (arr.length > n) arr.shift(); };
-function refine3d(raw, rays){
+function refine3d(raw, rays, single, prior){
   const P = raw.map(q => q ? {p:q.p.slice(), gap:q.gap, adj:null} : null), info = {k:1, arms:0, hips:false, lean:0, torso:0};
   if (S.dropLegs) for (let j = 25; j <= 32; j++) P[j] = null;                    // knees, ankles, heels, foot points: too noisy to use, never sent to 3D
   let kS = 1, cS = null;
@@ -775,8 +822,10 @@ function refine3d(raw, rays){
   // 1b. depth stretch about the shoulder midpoint: the triangulated relief toward / away from the camera is compressed (the body looks wrapped toward the lens), so stretch the camera-depth component
   if (S.depthStretch !== 1 && P[11] && P[12]){ const c = mul(add(P[11].p, P[12].p), .5); cS = c; for (const q of P) if (q) q.p = [q.p[0], q.p[1], c[2] + (q.p[2] - c[2]) * S.depthStretch]; }
   const tp = p => { const q = mul(p, kS); return cS ? [q[0], q[1], cS[2] + (q[2] - cS[2]) * S.depthStretch] : q; }, tv = v => cS ? guard([v[0], v[1], v[2] * S.depthStretch], v) : v;
-  const R2 = []; rays.forEach((r, j) => { if (r) R2[j] = r.map(x => ({o: tp(x.o), v: tv(x.v)})); });
+  const R2 = [], R1 = []; rays.forEach((r, j) => { if (r) R2[j] = r.map(x => ({o: tp(x.o), v: tv(x.v)})); });
+  if (single) single.forEach((r, j) => { if (r) R1[j] = r.map(x => ({o: tp(x.o), v: tv(x.v)})); });
   smooth3d(P);
+  if (S.lockShoulder && P[11] && P[12]){ const c = mul(add(P[11].p, P[12].p), .5), u = nrm(sub(P[12].p, P[11].p)), h = S.shoulderCm / 2; P[11].p = sub(c, mul(u, h)); P[12].p = add(c, mul(u, h)); }   // the shoulder width is a fixed input, not a per-frame result
   // 2. hips: level, parallel to the shoulders, centred under the shoulders, and as low as the LOWEST tracked hip (never shorter than torsoMin x shoulder width);
   //    the torso axis may not lean more than maxLean degrees from the body's up direction
   if (S.levelHips && P[11] && P[12]){
@@ -803,14 +852,16 @@ function refine3d(raw, rays){
         d = guard(sub(mul(tsum, 1/rs.length), c), d); }
       return d; };
     const place = (j, parent, L) => {
-      const q = P[j], rs = R2[j]; let d = null;
-      if (q) d = rs ? onSphere(parent, L, rs, q.p) : guard(sub(q.p, parent), null);
+      const q = P[j], rs = R2[j], pr = prior && prior[j] ? tv(prior[j]) : null, pin = S.armPrior && pr ? add(parent, mul(pr, L)) : null; let d = null, one = false, fromPrior = false;
+      if (q) d = rs ? onSphere(parent, L, rs, pin || q.p) : guard(sub(q.p, parent), null);                 // pin: start on the side the pose model's 3D guess points to
+      else if (S.singleView && (rs || R1[j])){ const init = pin || add(parent, mul(armDir[j] || mul(RIGU, -1), L)); d = onSphere(parent, L, rs || R1[j], init); one = !rs; }
+      else if (S.priorOnly && pr){ d = pr; one = true; fromPrior = true; }   // seen by one ball only (or the two rays disagree): closest point on the bone sphere
       if (d){ const pd = armDir[j];
         if (S.smooth3d > 0 && pd && (armAge[j] || 0) <= 8){ const th = Math.acos(Math.max(-1, Math.min(1, dot(d, pd)))), a = aMin + (aMax - aMin) * th / (th + 0.35); d = guard(add(mul(pd, 1-a), mul(d, a)), d); }
         armDir[j] = d; armAge[j] = 0; }
       else if (armDir[j] && S.smooth3d > 0 && ++armAge[j] <= 4) d = armDir[j];                         // flickered out: hold the last direction
       else return null;
-      return {p: add(parent, mul(d, L)), gap: q ? q.gap : 3, adj: 'arm', held: !q}; };
+      return {p: add(parent, mul(d, L)), gap: q ? q.gap : 3, adj: 'arm', held: !q && !(S.singleView && (rs || R1[j])) && !fromPrior, one}; };
     for (const [s,e,w,hands] of [[11,13,15,[17,19,21]],[12,14,16,[18,20,22]]]){
       if (!P[s]) { P[e] = P[w] = null; for (const h of hands) P[h] = null; continue; }
       const wOld = P[w] ? P[w].p : null, E = place(e, P[s].p, S.armUA); P[e] = E; info.arms += E ? 1 : 0;
@@ -825,13 +876,35 @@ function refine3d(raw, rays){
   return {pts:P, info};
 }
 
+// Arm bone directions from the pose model's own 3D guess (worldLandmarks: metres, x image-right, y image-down, z away from the camera), turned into the camera frame with each crop's basis and averaged over the balls.
+function armPriors(uD, uB, src, det){
+  const out = {}, vis = l => l.visibility ?? 1;
+  for (const [p, j] of [[11,13],[13,15],[12,14],[14,16]]){ let sum = [0,0,0], n = 0;
+    for (const i of [0,1]){ const W = src[i] === 's' && det[i].world, D = uD[i], b = uB[i]; if (!W || !D || !b) continue; const wv = Math.min(vis(D[p]), vis(D[j])); if (wv < 0.3) continue;
+      const dx = W[j].x - W[p].x, dy = W[j].y - W[p].y, dz = W[j].z - W[p].z, dc = add(add(mul(b.vR, dx), mul(b.vU, -dy)), mul(b.look, dz)), l = len(dc); if (l < 1e-6) continue;
+      sum = add(sum, mul(dc, wv / l)); n++; }
+    if (n && len(sum) > 1e-6) out[j] = nrm(sum); }
+  return out; }
 // 33-landmark triangulation with the rays kept, for the refinement
-function tri33(dets, bases, Cs, size, loose){
-  const R = S.ballMm/20, mv = loose ? 0.3 : S.minVis, mg = loose ? S.maxGap*1.6 : S.maxGap, half = Math.tan(rad(viewFov())/2), vis = l => l.visibility ?? 1, rays = [];
-  const pts = dets[0].map((a, j) => { const b = dets[1][j]; if (vis(a) < mv || vis(b) < mv) return null;
-    const r = [[0,a],[1,b]].map(([i,l]) => { const v = rayDir(bases[i], half, l.x, l.y); return {o: mirrorPoint(Cs[i], R, v), v}; });
+const LR_PAIRS = [[1,4],[2,5],[3,6],[7,8],[9,10],[11,12],[13,14],[15,16],[17,18],[19,20],[21,22],[23,24],[25,26],[27,28],[29,30],[31,32]];
+const LR_SWAP = (() => { const m = [...Array(33).keys()]; for (const [a,b] of LR_PAIRS){ m[a] = b; m[b] = a; } return m; })();
+let swapStats = {n: 0, swapped: 0};
+// The pose model sometimes labels the wearer's left as right in one ball only (the face is hidden by the headset). Use the pairing whose rays actually meet.
+function fixLR(dets, bases, Cs, hv){
+  const R = S.ballMm/20, ok = l => (l.visibility ?? 1) >= S.minVis && l.x > 0 && l.x < 1 && l.y > 0 && l.y < 1, ray = (i, l) => { const v = rayDir(bases[i], hv[i], l.x, l.y); return {o: mirrorPoint(Cs[i], R, v), v}; };
+  let a = 0, b = 0, n = 0;
+  for (const j of [11,12,13,14,15,16,23,24]){ const p = dets[0][j], q = dets[1][j], qs = dets[1][LR_SWAP[j]]; if (!ok(p) || !ok(q) || !ok(qs)) continue;
+    const t1 = triangulate(ray(0, p), ray(1, q)), t2 = triangulate(ray(0, p), ray(1, qs)); a += t1 ? Math.min(t1.gap, 40) : 40; b += t2 ? Math.min(t2.gap, 40) : 40; n++; }
+  swapStats.n++; if (n < 2 || !(b < 0.7 * a)) return dets;
+  swapStats.swapped++; return [dets[0], LR_SWAP.map(k => dets[1][k])]; }
+function tri33(dets, bases, Cs, size, loose, halves){
+  const R = S.ballMm/20, mv = loose ? 0.3 : S.minVis, mg = loose ? S.maxGap*1.6 : S.maxGap, half0 = Math.tan(rad(viewFov())/2), hv = halves || [half0, half0], vis = l => l.visibility ?? 1, rays = [], single = [], inV = l => vis(l) >= mv && l.x > -0.02 && l.x < 1.02 && l.y > -0.02 && l.y < 1.02;
+  const ray = (i, l) => { const v = rayDir(bases[i], hv[i], l.x, l.y); return {o: mirrorPoint(Cs[i], R, v), v}; };
+  if (S.fixSwap && !loose) dets = fixLR(dets, bases, Cs, hv);
+  const pts = dets[0].map((a, j) => { const b = dets[1][j], ia = inV(a), ib = inV(b); if (!ia || !ib){ if (ia !== ib) single[j] = [ia ? ray(0, a) : ray(1, b)]; return null; }
+    const r = [[0,a],[1,b]].map(([i,l]) => { const v = rayDir(bases[i], hv[i], l.x, l.y); return {o: mirrorPoint(Cs[i], R, v), v}; });
     rays[j] = r; const t = triangulate(r[0], r[1]); if (!t || t.gap > mg || len(t.p) > S.maxDist) return null; return t; });
-  return {pts, rays};
+  return {pts, rays, single};
 }
 function steerUpdate(i, C, d, b){
   if (!S.steer) return;
@@ -843,7 +916,7 @@ function runTracking(CL, CR, bases, ts){
   const size = S.viewSize, imgs = [vL, vR], out = {pose:null, hands:[], face:null, p2:[{},{}], gaps:[]};
   const det = [{}, {}];
   for (const i of [0,1]){
-    if (LM.pose[i]) { const r = POSE_IMAGE ? LM.pose[i].detect(imgs[i]) : LM.pose[i].detectForVideo(imgs[i], ts + i*0.01); det[i].pose = r.landmarks[0] || null; }
+    if (LM.pose[i]) { const r = POSE_IMAGE ? LM.pose[i].detect(imgs[i]) : LM.pose[i].detectForVideo(imgs[i], ts + i*0.01); det[i].pose = r.landmarks[0] || null; det[i].world = (r.worldLandmarks && r.worldLandmarks[0]) || null; }
     if (LM.hands[i]) { const r = LM.hands[i].detectForVideo(imgs[i], ts + i*0.01); det[i].hands = r.landmarks; }
     if (LM.face[i]) { const r = LM.face[i].detectForVideo(imgs[i], ts + i*0.01); det[i].face = (r.faceLandmarks && r.faceLandmarks[0]) || null; }
   }
@@ -860,9 +933,14 @@ function runTracking(CL, CR, bases, ts){
   let kS = 1;
   if (S.steer && S.refine){
     out.note = '';
-    if (!det[0].pose || !det[1].pose) out.note = 'no pose in a view';
-    else if (S.rejectInv && (lastCheck[0] === 'bad' || lastCheck[1] === 'bad')) out.note = 'inverted pose skipped';
-    else { const t = tri33([det[0].pose, det[1].pose], bases, Cs, size), ref = refine3d(t.pts, t.rays); kS = ref.info.k; out.ref = ref;
+    // Each view uses its steered crop if that found an upright pose; otherwise (nothing found, or the pose came out upside down) the fixed wide view's pose, if that is upright.
+    const half0 = Math.tan(rad(viewFov())/2), wh = Math.tan(rad(S.levelView ? S.lvFov : S.fov)/2), uD = [null,null], uB = [null,null], uH = [half0,half0], src = ['-','-'];
+    for (const i of [0,1]){
+      if (det[i].pose && !(S.rejectInv && lastCheck[i] === 'bad')){ uD[i] = det[i].pose; uB[i] = bases[i]; src[i] = 's'; }
+      else if (S.wideFallback && wdet[i] && lastWideBases[i] && !(S.rejectInv && wCheck[i] === 'bad')){ uD[i] = wdet[i]; uB[i] = lastWideBases[i]; uH[i] = wh; src[i] = 'w'; } }
+    out.src = src.join('');
+    if (!uD[0] || !uD[1]) out.note = (!det[0].pose && !(S.wideFallback && wdet[0])) || (!det[1].pose && !(S.wideFallback && wdet[1])) ? 'no pose in a view' : 'inverted pose skipped';
+    else { const t = tri33(uD, uB, Cs, size, false, uH), ref0 = t.pts.map(q => q && q.p.slice()), ref = refine3d(t.pts, t.rays, t.single, S.armPrior || S.priorOnly ? armPriors(uD, uB, src, det) : null); window.__dbg = {raw: ref0, rays: t.rays, uB, uH, Cs, uD}; kS = ref.info.k; out.ref = ref;
       out.pose = POSE17.map(j => ref.pts[j] || null); }
   } else
   if (det[0].pose && det[1].pose){
@@ -908,6 +986,16 @@ function connectWS(){
   ws.onmessage = e => { if (typeof e.data==='string'){ try{ const m=JSON.parse(e.data); if(m.type==='hello') log(`OSC -> ${m.osc[0]}:${m.osc[1]}`);}catch(_){} } };
 }
 function pushOscTarget(){ if (wsOpen) ws.send(JSON.stringify({cmd:'osc', host:S.oscHost, port:S.oscPort})); }
+// Everything Stage 4 draws, sent to the receiver's 3D viewer (view3d.html): the 33 refined points (metres, x right / y up / z toward the wearer),
+// per-point ray gap and adjust tag, the ball centres and the stage's status text.
+let viewLast = 0;
+function sendView(){
+  if (!wsOpen || ws.bufferedAmount > 1e6 || performance.now() - viewLast < 30) return; viewLast = performance.now();
+  const P = tri3.pts, r = v => Math.round(v * 1e4) / 1e4;
+  const pts = P ? Array.from({length: 33}, (_, i) => { const q = P[i]; if (!q) return null; const o = toOut(q.p); return [r(o[0]), r(o[1]), r(o[2]), Math.round((q.gap || 0) * 10) / 10, q.adj || '']; }) : null;
+  ws.send(JSON.stringify({cmd: 'view', pts, stale: !!tri3.stale, conns: conns ? conns.map(c => [c.start, c.end]) : null, ballMm: S.ballMm,
+    Cs: tri3.Cs ? tri3.Cs.map(c => toOut(c).map(r)) : null, t3a: $('t3a').textContent, t3b: $('t3b').textContent}));
+}
 const sendOsc = buf => { if (wsOpen && ws.bufferedAmount < 2e6){ ws.send(buf); sentBytes += buf.byteLength; } };
 
 const M = 0.01;                                                          // cm -> m
@@ -1140,6 +1228,34 @@ async function useStream(constraints){
   log(`camera ${video.videoWidth}x${video.videoHeight} @ ${t.getSettings().frameRate||'?'} fps`);
   try { wake = await navigator.wakeLock?.request('screen'); } catch(e){}
 }
+/* raw camera recorder (button on the calibration page): 5 s countdown, then saves exactly what the phone sees to the laptop (receiver /upload -> captures/) so a bad take can be replayed */
+(() => {
+  const b = $('cRec'), ov = document.createElement('div');
+  ov.style.cssText = 'position:fixed;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;z-index:200;background:rgba(0,0,0,.45);color:#fff;font:700 40vmin system-ui;pointer-events:none';
+  document.body.appendChild(ov);
+  let rec = null, chunks = [], timer = null; const label = b.textContent;
+  const reset = (t, ms) => setTimeout(() => { b.textContent = label; b.style.background = '#b22'; }, ms || 0);
+  function begin(){
+    ov.style.display = 'none'; chunks = [];
+    const mt = ['video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+    rec = new MediaRecorder(stream, mt ? {mimeType: mt, videoBitsPerSecond: 8e6} : {videoBitsPerSecond: 8e6});
+    rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+    rec.onstop = async () => {
+      const type = rec.mimeType || 'video/webm', ext = type.includes('mp4') ? 'mp4' : 'webm'; rec = null; b.textContent = 'uploading…'; b.style.background = '#555';
+      try { const r = await fetch('/upload?ext=' + ext, {method: 'POST', body: new Blob(chunks, {type})}); b.textContent = r.ok ? 'saved: ' + (await r.text()) : 'upload failed'; } catch(e){ b.textContent = 'upload failed'; }
+      reset(0, 5000);
+    };
+    rec.start(1000); b.textContent = '■ Stop & save'; b.style.background = '#2a2';
+  }
+  b.onclick = () => {
+    if (rec){ rec.stop(); return; }
+    if (timer){ clearInterval(timer); timer = null; ov.style.display = 'none'; b.textContent = label; return; }   // tap during the countdown cancels
+    if (!stream){ log('start the camera first'); b.textContent = 'start the camera first'; reset(0, 2500); return; }
+    let n = 5; ov.style.display = 'flex'; ov.textContent = n; b.textContent = 'cancel (' + n + ')';
+    timer = setInterval(() => { n--; if (n > 0){ ov.textContent = n; b.textContent = 'cancel (' + n + ')'; } else { clearInterval(timer); timer = null; begin(); } }, 1000);
+  };
+})();
+
 function stop(){ ready = false; if (stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; } video.srcObject = null; }
 function onVideoReady(){ applyCrop({x:0, y:0, w:video.videoWidth, h:video.videoHeight}); ready = true; $('startBtn').hidden = true; geoInfo(); }
 async function useFile(url){ stop(); video.src = url; video.loop = true; video.muted = true; await video.play(); onVideoReady();
@@ -1182,7 +1298,7 @@ const P17 = new Set([0,2,5,7,8,11,12,13,14,15,16,23,24,25,26,27,28]);
 function drawGeometry(x, clean, det, b, half, size, check){
   x.canvas.width !== size && (x.canvas.width = x.canvas.height = size); x.drawImage(clean, 0, 0);
   if (S.showGrid || S.showCross){
-    const uo = b.uo||0, wo = b.wo||0, toX = th => ((Math.tan(th)-uo)/half+1)/2*size, toY = th => (1-(Math.tan(th)-wo)/half)/2*size;
+    const uo = b.uo||0, wo = b.wo||0, toX = th => b.fish ? (th/b.fish+1)/2*size : ((Math.tan(th)-uo)/half+1)/2*size, toY = th => b.fish ? (1-th/b.fish)/2*size : (1-(Math.tan(th)-wo)/half)/2*size;
     x.lineWidth = 1;
     if (S.showGrid) for (let a=-75;a<=75;a+=15){ x.strokeStyle = a===0 ? 'rgba(255,255,255,.5)' : 'rgba(92,200,255,.25)'; const px = toX(rad(a)), py = toY(rad(a));
       x.beginPath(); x.moveTo(px,0); x.lineTo(px,size); x.moveTo(0,py); x.lineTo(size,py); x.stroke(); x.fillStyle='rgba(92,200,255,.6)'; x.font='11px sans-serif'; x.fillText(a+'°', px+2, 11); x.fillText(a+'°', 2, py-2); }
@@ -1222,8 +1338,8 @@ function drawStages(CL, CR){
     e.textContent = `wide ${id}: ${!S.runWide ? 'off' : wd ? wd.filter(l=>(l.visibility??1)>=S.minVis).length+'/33' : 'none'}${inv ? ' INVERTED' : ''} · hit ${c.n[i] ? Math.round(100*c.hit[i]/c.n[i]) : 0}% · inverted ${c.bad[i]}/${c.chk[i]}`; e.className = 'pill ' + (!S.runWide ? '' : wd && !inv ? 'ok' : 'bad');
     $('s'+id).textContent = `ball ${len(Cs[i]).toFixed(1)} cm away`; $('g'+id).textContent = S.runWide ? (wd ? `mean vis ${mv(wd)}` : 'no detection') : 'off';
     const [ao, al] = aim[i] ? lonLat(aim[i]).map(v => v*180/Math.PI) : [0,0];
-    $('pn'+id).textContent = S.steer ? `aim lon ${ao.toFixed(0)}° lat ${al.toFixed(0)}° · crop ${S.steerFov}°` : 'steering off (level view)';
-    $('t'+id).textContent = `fov ${viewFov()}°`; $('h'+id).textContent = det ? `mean vis ${mv(det)}` : `no detection (lost ${lostN[i]})`;
+    $('pn'+id).textContent = S.steer ? `aim lon ${ao.toFixed(0)}° lat ${al.toFixed(0)}° · crop ${S.cropProj !== 'perspective' ? S.cropProj + ' ' + S.fishFov : S.steerFov}°` : 'steering off (level view)';
+    $('t'+id).textContent = S.steer && S.cropProj !== 'perspective' ? `${S.cropProj} ${S.fishFov}°` : `fov ${viewFov()}°`; $('h'+id).textContent = det ? `mean vis ${mv(det)}` : `no detection (lost ${lostN[i]})`;
   }
 }
 function drawPano(det){
@@ -1296,7 +1412,7 @@ function solveF(d, blend=1){ let lo=F_LO, hi=F_HI; const old=Math.min(F_HI, Math
   const v=(lo+hi)/2, nf=Math.round((old+(v-old)*blend)*10)/10; S.f35=old; setSetting('f35', nf); if (v <= F_LO+0.3 || v >= F_HI-0.3) log(`focal length solve hit the ${v < 26 ? 'low' : 'high'} limit (${v.toFixed(1)} mm): check Camera→ball cm and the ball size (${S.ballMm} mm)`); else if (blend===1) log(`focal length solved: ${S.f35} mm eq for ${d} cm`); geoInfo(); }
 $('bSolve').onclick = () => { const d = parseFloat($('solveD').value); if(ready && d) solveF(d); };
 $('bReset').onclick = () => { localStorage.removeItem(STORE); location.reload(); };
-function onSetting(k){ if (['steer','lvRight','lvDown','lvBack','rigUp'].includes(k)) aim = [null,null]; if (['headMargin','minVis'].includes(k)) { invStats.n=[0,0]; invStats.chk=[0,0]; invStats.bad=[0,0]; } if (['body','hands','face','poseModel','minConf','runWide'].includes(k)) { ensureModels(); wStats.n=[0,0]; wStats.hit=[0,0]; wStats.chk=[0,0]; wStats.bad=[0,0]; } if (k==='oscHost'||k==='oscPort') pushOscTarget(); if (k==='wsUrl') { connectWS(); connectCal(); } if (k==='autoCal' || k==='calEngine') { resetCal(); setRims(S.autoCal ? 'starting…' : 'manual'); } if (['f35','ballMm'].includes(k)) geoInfo(); }
+function onSetting(k){ if (['steer','lvRight','lvDown','lvBack','rigUp','aimMode','aimDown','aimBack'].includes(k)) aim = [null,null]; if (['headMargin','minVis'].includes(k)) { invStats.n=[0,0]; invStats.chk=[0,0]; invStats.bad=[0,0]; } if (['body','hands','face','poseModel','minConf','runWide'].includes(k)) { ensureModels(); wStats.n=[0,0]; wStats.hit=[0,0]; wStats.chk=[0,0]; wStats.bad=[0,0]; } if (k==='oscHost'||k==='oscPort') pushOscTarget(); if (k==='wsUrl') { connectWS(); connectCal(); } if (k==='autoCal' || k==='calEngine') { resetCal(); setRims(S.autoCal ? 'starting…' : 'manual'); } if (['f35','ballMm'].includes(k)) geoInfo(); }
 
 /* ---------------------------------------------------------------- automatic ball calibration (browser OpenCV.js, or OpenCV on the receiver) */
 let everLocked = false, calWs = null, calOpen = false, calLast = 0, calSent = 0, calBusy = false, bfBusy = false, bfLast = 0, manualUntil = 0, lockCount = 0, fSolved = false, calLocked = false, rigFrozen = false, rigBuf = [];
@@ -1404,7 +1520,7 @@ function tick(){
     if (CL && CR){
       const bases = renderViews(CL, CR); lastBases = bases; const t1 = performance.now();
       const res = runTracking(CL, CR, bases, performance.now()); lastRes = res; lastDet = res.p2;
-      calCheck(CL, CR); emit(res, res.p2, S.viewSize); updateTri3(res, [CL, CR]); update3dUI();
+      calCheck(CL, CR); emit(res, res.p2, S.viewSize); updateTri3(res, [CL, CR]); update3dUI(); sendView();
       const n3 = (res.pose||[]).filter(Boolean).length + res.hands.reduce((s,h)=>s+h.pts.filter(Boolean).length,0) + (res.face||[]).filter(Boolean).length;
       $('pPts').textContent = `3D: ${n3} pts${res.ref ? ' · scale ×' + res.ref.info.k.toFixed(2) : res.note ? ' · ' + res.note : ''}`; $('pLat').textContent = `${(performance.now()-t0).toFixed(0)} ms (track ${(performance.now()-t1).toFixed(0)})`;
       if (frameNo % 6 === 0) geoInfo();
@@ -1430,7 +1546,9 @@ const q0 = new URLSearchParams(location.search);
 if (!q0.get('video')) startRear();           // ask for the rear camera as soon as the page opens
 const q = new URLSearchParams(location.search);
 if (q.get('video')) useFile(q.get('video')).catch(e=>log('video: '+e.message));
-window.__mecap = {toOut, rigRight: () => rigRight(), getRIGU: () => RIGU, calib, calSolve, calFrame, calStart, bcalOpen, S, CAL, get cal(){ return {open:calOpen, active:calActive(), lock:lockCount, f:fSolved}; }, get res(){return lastRes}, get det(){return lastDet}, fitSphere, circPx, viewBasis, pixelRay, triangulate, S2: S};
+window.__mecap = {cm, toOut, rigRight: () => rigRight(), getRIGU: () => RIGU, calib, calSolve, calFrame, calStart, bcalOpen, S, CAL, get cal(){ return {open:calOpen, active:calActive(), lock:lockCount, f:fSolved}; }, get res(){return lastRes}, get det(){return lastDet}, fitSphere, circPx, viewBasis, pixelRay, triangulate, S2: S};
+// geometry test hooks (round-trip test: synthetic point -> camera pixel -> unwrap -> crop pixel -> ray -> 3D)
+window.__mecap.geo = {mirrorPoint, rayDir, steerBasis, renderViews, focalPx, aimFor, viewFov, updateRig, srcC, vL, vR, get VW(){ return VW; }, get VH(){ return VH; }, get RIGU(){ return RIGU; }, get swapStats(){ return swapStats; }};
 </script>
 </body>
 </html>

@@ -76,6 +76,35 @@ def make_cert(ips):
     return crt, key
 
 
+def parse_poses3d(packet):
+    """Decode /poses3d/arr into {n, j:[[x,y,z]|None]*17} (metres; x right, y up, z toward the wearer). None if not that message."""
+    if not packet.startswith(b"/poses3d/arr"):
+        return None
+    aL = (packet.find(b"\0") + 4) & ~3
+    tend = packet.find(b"\0", aL)
+    tags = packet[aL + 1:tend].decode("ascii", "replace")
+    o = (tend + 4) & ~3
+    vals = []
+    try:
+        for t in tags:
+            if t == "i":
+                vals.append(struct.unpack_from(">i", packet, o)[0])
+            else:
+                vals.append(struct.unpack_from(">f", packet, o)[0])
+            o += 4
+    except struct.error:
+        return None
+    n_int = tags.count("i")
+    if n_int < 3 or vals[2] != 1:
+        return {"n": 0, "j": []}
+    f = vals[n_int:]
+    j = []
+    for i in range(17):
+        x, y, z = f[2 + 5 * i: 5 + 5 * i]
+        j.append(None if x == 0 and y == 0 and z == 0 else [round(x, 4), round(y, 4), round(z, 4)])
+    return {"n": sum(q is not None for q in j), "j": j}
+
+
 def osc_address(packet):
     """Address of the first message in an OSC packet (for the console summary)."""
     if packet.startswith(b"#bundle"):
@@ -91,6 +120,7 @@ class Bridge:
         self.counts = Counter()
         self.bytes = 0
         self.clients = 0
+        self.viewers = set()
 
     def send(self, packet):
         if len(packet) > 65000:
@@ -114,12 +144,28 @@ class Bridge:
                     m = json.loads(msg.data)
                 except ValueError:
                     continue
-                if m.get("cmd") == "osc":
+                if m.get("cmd") == "view":
+                    for v in list(self.viewers):
+                        asyncio.ensure_future(v.send_str(msg.data))
+                elif m.get("cmd") == "osc":
                     self.target = (str(m["host"]), int(m["port"]))
                     print(f"[osc] target is now {self.target[0]}:{self.target[1]}")
                     await ws.send_json({"type": "hello", "osc": list(self.target)})
         self.clients -= 1
         print("[ws] page disconnected")
+        return ws
+
+    async def view(self, request):
+        """3D viewer sockets (view3d.html): receive every /poses3d/arr frame as JSON."""
+        ws = web.WebSocketResponse(heartbeat=15)
+        await ws.prepare(request)
+        self.viewers.add(ws)
+        print(f"[view] 3D viewer connected from {request.remote}")
+        try:
+            async for _ in ws:
+                pass
+        finally:
+            self.viewers.discard(ws)
         return ws
 
     async def cal(self, request):
@@ -171,9 +217,20 @@ async def main():
     a = ap.parse_args()
 
     bridge = Bridge(a.osc_host, a.osc_port)
-    app = web.Application()
+    app = web.Application(client_max_size=1024 ** 3)
     app.router.add_get("/ws", bridge.ws)
     app.router.add_get("/cal", bridge.cal)
+    app.router.add_get("/view", bridge.view)
+
+    async def upload(request):
+        """Raw camera clips recorded on the phone (page's 'Rec raw' button) -> captures/ next to this file."""
+        ext = "mp4" if request.query.get("ext") == "mp4" else "webm"
+        d = HERE / "captures"
+        d.mkdir(exist_ok=True)
+        f = d / f"phone-{datetime.datetime.now():%Y%m%d-%H%M%S}.{ext}"
+        f.write_bytes(await request.read())
+        print(f"[rec] saved {f} ({f.stat().st_size / 1e6:.1f} MB)")
+        return web.Response(text=f.name)
 
     async def index(_):
         return web.FileResponse(HERE / "index.html", headers={"Cache-Control": "no-store"})
@@ -188,6 +245,7 @@ async def main():
             raise web.HTTPNotFound()
         return web.FileResponse(target)
 
+    app.router.add_post("/upload", upload)
     app.router.add_get("/", index)
     app.router.add_get("/{name:.+}", files)
     runner = web.AppRunner(app)
@@ -195,6 +253,7 @@ async def main():
     await web.TCPSite(runner, "0.0.0.0", a.http).start()
     ips = lan_ips()
     print(f"laptop:  http://localhost:{a.http}")
+    print(f"3D view: http://localhost:{a.http}/view3d.html")
     if not a.no_https:
         crt, key = make_cert(ips)
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
