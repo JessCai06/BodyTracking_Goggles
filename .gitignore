@@ -11,3 +11,6 @@ output/
 captures/
 *.mp4
 *.webm
+
+# gallery: avatars and recorded point takes people save on the dance floor
+gallery/

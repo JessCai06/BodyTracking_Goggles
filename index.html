@@ -51,6 +51,10 @@
   #fsX{position:absolute;top:max(12px,env(safe-area-inset-top));right:12px;width:56px;height:56px;border-radius:28px;font-size:28px;line-height:1;padding:0;background:rgba(0,0,0,.65);color:#fff;border:2px solid #fff}
   #fsTxt{position:absolute;left:12px;top:max(12px,env(safe-area-inset-top));right:84px;font:600 15px/1.35 system-ui,sans-serif;color:#fff;text-shadow:0 1px 3px #000,0 0 6px #000;pointer-events:none;white-space:pre-line}
   #fsHint{position:absolute;left:12px;bottom:max(10px,env(safe-area-inset-bottom));font:13px system-ui,sans-serif;color:#cfd6dd;text-shadow:0 1px 3px #000;pointer-events:none}
+  #fsWho{position:absolute;left:12px;bottom:calc(max(10px,env(safe-area-inset-bottom)) + 26px);display:flex;flex-direction:column;gap:4px;font:600 12px system-ui,sans-serif;color:#cfd6dd;text-shadow:0 1px 3px #000;letter-spacing:.06em;text-transform:uppercase}
+  #fsName{width:min(260px,52vw);padding:10px 12px;font:600 17px system-ui,sans-serif;color:#fff;background:rgba(0,0,0,.65);border:2px solid #fff;border-radius:12px;outline:none;-webkit-user-select:text;user-select:text;text-transform:none;letter-spacing:0}
+  #fsName:focus{border-color:#2de2ff}
+  #fsWhoSt{font-weight:500;text-transform:none;letter-spacing:0}
   header .pill.hide{display:none}
   #cal{position:fixed;inset:0;z-index:90;background:var(--bg);overflow:auto}
   #cal[hidden]{display:none}
@@ -267,10 +271,12 @@
   <div id="fsTxt"></div>
   <button id="cRec" style="position:absolute;right:12px;bottom:max(10px,env(safe-area-inset-bottom));padding:14px 18px;font:600 16px system-ui;border:2px solid #fff;border-radius:12px;background:#b22;color:#fff">● Record raw clip (5 s countdown)</button>
   <button id="fsX" aria-label="Exit full screen">✕</button>
+  <label id="fsWho">Your name tag<input id="fsName" maxlength="24" placeholder="name for the dance floor" autocomplete="off" autocapitalize="words" enterkeyhint="done"><span id="fsWhoSt"></span></label>
   <div id="fsHint">Exit: ✕, double-tap, or Esc · drag a circle to override</div>
 </div>
 
 <script type="module">
+import { me, setMe } from './me.js';
 /* ---------------------------------------------------------------- settings schema */
 const SCHEMA = [
   {g:'Frame rate'},
@@ -375,7 +381,7 @@ const SCHEMA = [
   {k:'wsUrl', l:'Bridge URL', t:'text', def:''},
 ];
 const DEF_CAL = {L:{cx:0.322, cy:0.158, r:0.194}, R:{cx:0.739, cy:0.157, r:0.181}}; // fractions of frame width
-const BUILD = '12-08y';
+const BUILD = '12-09a';
 const STORE = 'mecap.v8';
 let S = {}, CAL = JSON.parse(JSON.stringify(DEF_CAL));
 try { const j = JSON.parse(localStorage.getItem(STORE) || '{}'); S = j.S || {}; if (j.CAL) CAL = j.CAL; } catch(e){}
@@ -1057,6 +1063,16 @@ function sendView(){
   ws.send(JSON.stringify({cmd: 'view', pts, stale: !!tri3.stale, conns: conns ? conns.map(c => [c.start, c.end]) : null, ballMm: S.ballMm,
     Cs: tri3.Cs ? tri3.Cs.map(c => toOut(c).map(r)) : null, t3a: $('t3a').textContent, t3b: $('t3b').textContent}));
 }
+// The dance floor (gallery.py): your name tag and the skeleton as plain numbers, ~20x/s — 33 points in millimetres (x right, y up, z toward you) and the two
+// ball centres. No video leaves the phone for this. x = -32768 marks a point that was not tracked; with nothing tracked only a 1 s heartbeat is sent.
+let danceLast = 0;
+function sendDance(){
+  const now = performance.now(), P = tri3.pts, ok = !!P && P.some(Boolean);
+  if (!wsOpen || ws.bufferedAmount > 5e5 || now - danceLast < (ok ? 50 : 1000)) return; danceLast = now;
+  const mm = v => Math.round(v * 1000), who = me();
+  const p = ok ? Array.from({length: 33}, (_, i) => P[i]).flatMap(q => q ? toOut(q.p).map(mm) : [-32768, 0, 0]) : null;
+  ws.send(JSON.stringify({cmd: 'dance', id: who.id, name: who.name, rig: who.rig, p, c: ok && tri3.Cs ? tri3.Cs.flatMap(c => toOut(c).map(mm)) : null, b: S.ballMm}));
+}
 const sendOsc = buf => { if (wsOpen && ws.bufferedAmount < 2e6) ws.send(buf); };
 
 const M = 0.01;                                                          // cm -> m
@@ -1562,6 +1578,7 @@ function setFs(on){ fsOn = on; fsEl.hidden = !on; document.body.style.overflow =
   else if (document.fullscreenElement) { try { document.exitFullscreen()?.catch(() => {}); } catch(e){} } }
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && fsOn) setFs(false); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && fsOn) setFs(false); });
+{ const el = $('fsName'); el.value = me().name; el.oninput = () => setMe({name: el.value.trim().slice(0, 24)}); }   // name tag, shared with the dance floor and the Pixelizer
 $('fsX').onclick = () => setFs(false); $('bFsH').onclick = () => setFs(true); $('bFs').onclick = () => setFs(true);
 const fsPt = e => { const r = fsc.getBoundingClientRect(), k = fsc.width / r.width; return {x:((e.clientX - r.left) * k - fsT.ox) / fsT.sc, y:((e.clientY - r.top) * k - fsT.oy) / fsT.sc}; };
 fsc.addEventListener('pointerdown', e => { fsMoved = false; if (dragBegin(fsPt(e))) fsc.setPointerCapture(e.pointerId); });
@@ -1588,6 +1605,7 @@ function drawFS(){
     const x = cw - size - m - (stack ? 0 : (1 - i) * (size + m)), y = ch - size - m - (stack ? (1 - i) * (size + m) : 0);
     fsx.fillStyle = '#000'; fsx.fillRect(x, y, size, size); if (cv_.width){ const dh = size * cv_.height / cv_.width; fsx.drawImage(cv_, x, y + (size - dh)/2, size, dh); }
     fsx.strokeStyle = '#fff'; fsx.lineWidth = 2 * dpr; fsx.strokeRect(x, y, size, size); fsx.fillStyle = '#fff'; fsx.font = `600 ${Math.round(14 * dpr)}px system-ui,sans-serif`; fsx.fillText(label, x + 8 * dpr, y + 20 * dpr); });
+  { const n = me().name, st = !wsOpen ? 'bridge off: not on the dance floor' : n ? `on the dance floor as ${n}` : 'on the dance floor: add a name for your tag'; if ($('fsWhoSt').textContent !== st) $('fsWhoSt').textContent = st; }
   const g = geoInfo(); $('fsTxt').textContent = `${$('pRims').textContent}\n${$('geo').textContent}\n${$('pFps').textContent} · ${$('pMp').textContent}`;
 }
 
@@ -1609,7 +1627,7 @@ function tick(){
       const q = poseSrc(), need = {crop: q === 'crop' || seen('cropCard'), ua: q === 'a' || (S.steer && seen('unwrapACard')), unwrap: q === 'b' || (S.steer && seen('unwrapCard')), wide: S.runWide && seen('wideCard'), pano: S.showPano && seen('panoCard')};
       const bases = renderViews(CL, CR, need); lastBases = bases; const t1 = performance.now();
       const res = runTracking(CL, CR, bases, t1, need); lastRes = res; lastDet = res.p2; const t2 = performance.now();
-      calCheck(CL, CR); emit(res, res.p2, S.viewSize); updateTri3(res, [CL, CR]); update3dUI(); sendView();
+      calCheck(CL, CR); emit(res, res.p2, S.viewSize); updateTri3(res, [CL, CR]); update3dUI(); sendView(); sendDance();
       const n3 = (res.pose||[]).filter(Boolean).length + res.hands.reduce((s,h)=>s+h.pts.filter(Boolean).length,0) + (res.face||[]).filter(Boolean).length;
       $('pPts').textContent = `3D: ${n3} pts${res.ref ? ' · scale ×' + res.ref.info.k.toFixed(2) : res.note ? ' · ' + res.note : ''}`;
       if (frameNo % 6 === 0) geoInfo();

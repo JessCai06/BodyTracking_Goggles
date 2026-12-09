@@ -52,6 +52,8 @@
   .tools button{background:none;color:var(--text);border:1px solid #ffffff33;border-radius:20px;padding:3px 11px;font:12px inherit;cursor:pointer}
   .tools button.on{border-color:var(--text);background:#ffffff14}
   .tools input[type=range]{width:74px;accent-color:#fff}
+  .tools input[type=text]{background:none;border:0;border-bottom:1px solid #ffffff55;color:var(--text);font:600 13px inherit;padding:3px 0;width:104px;outline:none} .tools input[type=text]:focus{border-color:var(--cyan)}
+  #galMsg.ok{color:var(--grn)} #galMsg.bad{color:var(--red)}
   .note{color:var(--dim);font-size:12px;margin-top:8px}
   .note a{color:var(--text)}
   .grow{flex:1}
@@ -120,6 +122,8 @@
       <button id="bUndo">undo</button><button id="bClear">clear</button><button id="bSample">sample</button>
     </div>
     <div class="note">Draw a character facing you, then use the stick figure to drag its joints onto the drawing. <a href="puppet.html" target="_blank">Bigger editor</a></div>
+    <div class="tools" id="galTools"><input type="text" id="pName" maxlength="24" placeholder="your name" autocomplete="off"><button id="bSave">save to gallery</button><button id="bDown">download</button><button id="bLoad">load…</button><input type="file" id="file" accept=".json,image/*" hidden></div>
+    <div class="note" id="galMsg">Saved avatars live on the <a href="dance.html" target="_blank">dance floor</a>, where everyone moves together.</div>
     <div class="grow"></div>
     <div class="label"><b>02</b> log data</div>
     <div class="term" id="log"></div>
@@ -141,6 +145,7 @@
 
 <script type="module">
 import { Rig, RigCanvas, PuppetView, PALETTE } from './puppet.js';
+import { me, setMe, saveAvatar, downloadRig } from './me.js';
 const $ = id => document.getElementById(id);
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -180,7 +185,7 @@ $('close').onclick = () => setPanel(false); $('open').onclick = () => setPanel(t
 // 02 log data: the receiver's console lines
 const logEl = $('log'), logLines = [];
 const esc = s => s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
-const tag = m => { const k = (m.match(/^\[(\w+)\]/) || [])[1]; const cls = {osc:'osc', ws:'ws', cal:'ws', view:'view', rec:'rec', puppet:'pup'}[k]; return cls ? m.replace(/^\[(\w+)\]/, `<span class="${cls}">[$1]</span>`) : m; };
+const tag = m => { const k = (m.match(/^\[(\w+)\]/) || [])[1]; const cls = {osc:'osc', ws:'ws', cal:'ws', view:'view', rec:'rec', puppet:'pup', dance:'pup', gallery:'pup'}[k]; return cls ? m.replace(/^\[(\w+)\]/, `<span class="${cls}">[$1]</span>`) : m; };
 const addLog = lines => { for (const l of lines) if (l) logLines.push(l); while (logLines.length > 300) logLines.shift();
   const atEnd = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 20;
   logEl.innerHTML = logLines.map(l => { const m = l.match(/^(\d\d:\d\d:\d\d)\s+(.*)$/); return m ? `<span class="t">${m[1]}</span> ${tag(esc(m[2]))}` : `<span class="t">${esc(l)}</span>`; }).join('\n');
@@ -197,6 +202,15 @@ $('bPen').onclick = () => setTool('pen'); $('bFill').onclick = () => setTool('fi
 $('size').oninput = e => tools.size = +e.target.value;
 $('bUndo').onclick = () => rig.undo(); $('bClear').onclick = () => rig.clear(); $('bSample').onclick = () => rig.sample();
 await rig.load();
+// gallery: your name tag, save the avatar to the hub, or keep it as a .mecap-rig.json file (the same file the dance floor saves)
+const galSay = (t, c = '') => { $('galMsg').textContent = t; $('galMsg').className = 'note ' + c; };
+$('pName').value = me().name; $('pName').oninput = e => setMe({name: e.target.value.trim().slice(0, 24)});
+$('bSave').onclick = async () => { if (!me().name){ galSay('type your name first: it is your name tag', 'bad'); $('pName').focus(); return; } galSay('saving…');
+  try { galSay(`saved to the gallery (version ${await saveAvatar(rig)}): it is on the dance floor now`, 'ok'); } catch (e) { galSay('could not save: ' + (e.message || e), 'bad'); } };
+$('bDown').onclick = () => downloadRig(rig.toFile({id: me().id, name: me().name || 'dancer'}), me().name);
+$('bLoad').onclick = () => $('file').click();
+$('file').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try { if (f.type.startsWith('image/')) await rig.loadImage(f); else await rig.fromFile(JSON.parse(await f.text())); galSay(`loaded ${f.name}`, 'ok'); } catch (err) { galSay(String(err.message || err), 'bad'); } };
 
 // 3D puppet
 let wasLive = null;

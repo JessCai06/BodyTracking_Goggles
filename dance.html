@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Dance floor</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  :root{--bg:#000;--line:#ffffff22;--text:#f4f5f6;--dim:#8a9099;--mag:#ff2bd6;--cyan:#2de2ff;--yel:#f5ff3b;--grn:#2bff88;--vio:#8a5cff;--red:#ff4b3a}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);font:15px/1.45 "Helvetica Neue",Inter,"Segoe UI",system-ui,sans-serif}
+  #view{position:fixed;inset:0}
+  button{font:inherit;color:var(--text);cursor:pointer}
+  .pill{background:none;border:1px solid #ffffff55;border-radius:20px;padding:6px 15px;font-size:13px;letter-spacing:.04em}
+  .pill:hover{border-color:var(--text)} .pill.on{background:var(--text);color:#000;border-color:var(--text)} .pill:disabled{opacity:.35;cursor:default}
+  .pill.rec.on{background:var(--red);border-color:var(--red);color:#fff}
+
+  .brand{position:fixed;left:24px;top:20px;pointer-events:none}
+  .brand h1{margin:0;font-size:30px;font-weight:800;letter-spacing:-.01em;line-height:1} .brand h1 span{color:var(--grn)}
+  .brand div{color:var(--dim);font-size:12px;margin-top:6px;display:flex;align-items:center;gap:8px}
+  .brand i{width:8px;height:8px;border-radius:50%;background:#555;display:inline-block} .brand.ok i{background:var(--grn);box-shadow:0 0 10px var(--grn)} .brand.ok div{color:var(--text)}
+  .top{position:fixed;right:24px;top:20px;display:flex;gap:8px;z-index:3}
+  .hint{position:fixed;left:24px;bottom:18px;color:var(--dim);font-size:12px;display:flex;gap:12px;align-items:center}
+  .legend{position:fixed;left:24px;bottom:50px;display:flex;flex-direction:column;gap:2px}
+  .legend .tg{display:flex;align-items:center;gap:10px;padding:3px 0;cursor:pointer;font-size:13px;user-select:none}
+  .legend .tg i{width:10px;height:10px;border-radius:50%;border:2px solid var(--c);background:var(--c);box-shadow:0 0 10px var(--c);transition:all .15s}
+  .legend .tg.off{color:#5d636b} .legend .tg.off i{background:transparent;box-shadow:none}
+  #empty{position:fixed;left:0;right:0;top:42%;text-align:center;color:var(--dim);pointer-events:none;padding:0 24px}
+  #empty b{display:block;color:var(--text);font-size:22px;font-weight:300;margin-bottom:6px}
+  #empty a{color:var(--text);pointer-events:auto}
+  #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#000c;border:1px solid #ffffff55;border-radius:20px;padding:7px 16px;font-size:13px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:9}
+  #toast.on{opacity:1}
+
+  /* ---------------- drawer: gallery / avatar editor */
+  #drawer{position:fixed;right:0;top:0;bottom:0;width:min(400px,100vw);background:#000d;backdrop-filter:blur(6px);border-left:1px solid var(--line);transform:translateX(100%);transition:transform .25s ease;z-index:5;display:flex;flex-direction:column}
+  #drawer.open{transform:none}
+  .dhead{display:flex;align-items:center;justify-content:space-between;padding:20px 22px 8px}
+  .dhead h2{margin:0;font-size:24px;font-weight:800;letter-spacing:-.01em} .dhead h2 span{color:var(--grn)}
+  .iconbtn{background:none;border:1px solid #ffffff44;width:30px;height:30px;border-radius:50%;font-size:14px;line-height:1}
+  .iconbtn:hover{border-color:var(--text)}
+  .dbody{flex:1;overflow:auto;padding:6px 22px 22px;scrollbar-width:thin;scrollbar-color:#ffffff33 transparent}
+  .label{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);margin:14px 0 6px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:12px}
+  .card{cursor:pointer;text-align:center;font-size:12px;color:var(--dim)}
+  .card .th{aspect-ratio:1;border:1px solid #ffffff22;border-radius:4px;background:#5f6062 center/contain no-repeat;transition:border-color .15s}
+  .card:hover .th{border-color:var(--text)} .card b{display:block;color:var(--text);font-weight:600;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .card .live{color:var(--grn)} .card .you{color:var(--cyan)}
+  #who{display:flex;gap:10px;align-items:center}
+  #nameIn{flex:1;min-width:0;background:none;border:0;border-bottom:1px solid #ffffff55;color:var(--text);font:700 20px inherit;padding:4px 0;outline:none} #nameIn:focus{border-color:var(--cyan)} #nameIn:disabled{border-color:transparent}
+  #whoTag{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--cyan);white-space:nowrap}
+  .sheetrow{display:flex;gap:10px;align-items:flex-start;margin-top:10px}
+  #sheet,#peek{width:100%;max-width:290px;aspect-ratio:1;border-radius:2px;background:#5f6062;display:block}
+  #peek{pointer-events:none;max-width:100%}
+  .modes{display:flex;flex-direction:column;gap:8px}
+  .modes button{width:38px;height:38px;border-radius:50%;border:1px solid #ffffff55;background:transparent;display:grid;place-items:center}
+  .modes button.on{background:var(--text);color:#000;border-color:var(--text)} .modes svg{width:20px;height:20px}
+  .tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
+  .sw{width:16px;height:16px;border-radius:50%;cursor:pointer;outline:1px solid #ffffff22;outline-offset:2px} .sw.on{outline:2px solid #fff}
+  .tools button{background:none;border:1px solid #ffffff33;border-radius:20px;padding:3px 11px;font-size:12px} .tools button.on{border-color:var(--text);background:#ffffff14}
+  .tools input[type=range]{width:74px;accent-color:#fff}
+  .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+  .note{color:var(--dim);font-size:12px;margin-top:10px} .note a{color:var(--text)}
+  #msg{font-size:12px;min-height:18px;margin-top:10px} #msg.bad{color:var(--red)} #msg.ok{color:var(--grn)}
+  [hidden]{display:none!important}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head><body>
+<div id="view"></div>
+
+<div class="brand" id="brand"><h1>Dance floor<span>.</span></h1><div><i></i><span id="count">connecting…</span></div></div>
+<div class="top">
+  <button class="pill" id="bAll" title="zoom out to see everyone">zoom out</button>
+  <button class="pill" id="bGal">gallery</button>
+  <button class="pill" id="bMe">my avatar</button>
+  <button class="pill rec" id="bRec" title="record every dancer's points to a file on the hub (no video)">● rec</button>
+</div>
+<div class="legend" id="legend"></div>
+<div class="hint">drag to orbit · scroll to zoom · click an avatar to zoom in <a href="index.html" style="color:var(--dim)">· tracker</a> <a href="pixelizer.html" style="color:var(--dim)">· pixelizer</a></div>
+<div id="empty" hidden><b>Nobody on the floor yet</b>Open the tracker on your phone, go full screen (calibration), type your name and start moving. <a href="index.html">tracker →</a></div>
+<div id="toast"></div>
+
+<aside id="drawer">
+  <div class="dhead"><h2 id="dtitle">Gallery<span>.</span></h2><button class="iconbtn" id="dclose" title="close">✕</button></div>
+  <div class="dbody">
+    <div id="gal">
+      <div class="note" style="margin-top:0">Everyone's saved avatars. Click one to look at it; yours is where you edit.</div>
+      <div class="label">avatars <span id="galN"></span></div>
+      <div class="grid" id="grid"></div>
+    </div>
+    <div id="ed" hidden>
+      <div id="who"><input id="nameIn" maxlength="24" placeholder="your name" autocomplete="off"><span id="whoTag"></span></div>
+      <div id="mine">
+        <div class="sheetrow">
+          <canvas id="sheet"></canvas>
+          <div class="modes">
+            <button id="mDraw" class="on" title="draw"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/></svg></button>
+            <button id="mRig" title="move the joints"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="4.5" r="2.5"/><path d="M12 7v7M6 10l6-1 6 1M12 14l-4 7M12 14l4 7"/></svg></button>
+          </div>
+        </div>
+        <div class="tools" id="pal"></div>
+        <div class="tools" id="drawTools"><button id="bPen" class="on">pen</button><button id="bFill">fill</button><button id="bErase">eraser</button><input type="range" id="size" min="2" max="60" value="14" title="brush size"><button id="bUndo">undo</button><button id="bClear">clear</button><button id="bSample">sample</button></div>
+        <div class="note">Draw a character facing you, then switch to the stick figure and drag its joints onto the drawing. You see it change on the floor straight away; <b>save</b> puts it in the gallery for everyone.</div>
+      </div>
+      <div id="theirs" hidden><canvas id="peek"></canvas></div>
+      <div class="acts" id="acts">
+        <button class="pill" id="bSave">save to gallery</button>
+        <button class="pill" id="bDown">download file</button>
+        <button class="pill" id="bLoad">load a file…</button>
+        <button class="pill" id="bWear">wear this avatar</button>
+        <button class="pill" id="bDel">remove mine</button>
+        <input type="file" id="file" accept=".json,image/*" hidden>
+      </div>
+      <div id="msg"></div>
+    </div>
+  </div>
+</aside>
+<script type="module" src="dance.js"></script>
+</body></html>

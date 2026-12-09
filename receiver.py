@@ -8,7 +8,10 @@ Browsers cannot send UDP, so this small program sits on your laptop and does two
   2. runs the AUTOMATIC BALL CALIBRATION (OpenCV, see ballfind.py): the page streams small JPEG frames to /cal
      and gets back the two ball circles, so nothing has to be clicked or dragged;
   3. accepts the page's WebSocket and forwards every OSC packet it receives, unchanged, as one UDP
-     datagram to the OSC target (default 127.0.0.1:9527, the TrackOSC / Processing default).
+     datagram to the OSC target (default 127.0.0.1:9527, the TrackOSC / Processing default);
+  4. is the DANCE FLOOR hub (gallery.py): every tracker page sends its dancer's points (no video), the floor page
+     dance.html shows everyone at once, and avatars are saved as small files in gallery/.
+     Several laptops: run one receiver normally (the hub) and start the others with  --hub http://<hub-ip>:8080
 
     pip install aiohttp cryptography opencv-python-headless numpy
     python receiver.py [--osc-host 127.0.0.1] [--osc-port 9527] [--http 8080] [--https 8443]
@@ -28,6 +31,8 @@ from collections import Counter, deque
 from pathlib import Path
 
 from aiohttp import WSMsgType, web
+
+from gallery import Gallery
 
 HERE = Path(__file__).resolve().parent
 
@@ -123,6 +128,7 @@ class Bridge:
         self.viewers = set()
         self.logbuf = deque(maxlen=300)   # recent console lines, shown in the Pixelizer page's log box
         self.view_frames = 0
+        self.gallery = None
 
     def log(self, msg):
         """Print to the console and send the line to every viewer page (pixelizer.html shows it)."""
@@ -159,6 +165,8 @@ class Bridge:
                     self.view_frames += 1
                     for v in list(self.viewers):
                         asyncio.ensure_future(v.send_str(msg.data))
+                elif m.get("cmd") == "dance" and self.gallery:
+                    await self.gallery.ingest(m)
                 elif m.get("cmd") == "osc":
                     self.target = (str(m["host"]), int(m["port"]))
                     self.log(f"[osc] target is now {self.target[0]}:{self.target[1]}")
@@ -229,6 +237,7 @@ async def main():
     ap.add_argument("--http", type=int, default=8080)
     ap.add_argument("--https", type=int, default=8443)
     ap.add_argument("--no-https", action="store_true")
+    ap.add_argument("--hub", help="dance floor hub to join, e.g. http://192.168.1.20:8080 (default: this receiver is the hub)")
     a = ap.parse_args()
 
     bridge = Bridge(a.osc_host, a.osc_port)
@@ -236,6 +245,8 @@ async def main():
     app.router.add_get("/ws", bridge.ws)
     app.router.add_get("/cal", bridge.cal)
     app.router.add_get("/view", bridge.view)
+    bridge.gallery = gallery = Gallery(HERE / "gallery", bridge.log, hub=a.hub)
+    gallery.routes(app)
 
     async def upload(request):
         """Raw camera clips recorded on the phone (page's 'Rec raw' button) -> captures/ next to this file."""
@@ -254,7 +265,7 @@ async def main():
         # Only media/web files next to index.html; never dot-folders (.certs holds the private key).
         rel = Path(request.match_info["name"])
         target = (HERE / rel).resolve()
-        ok = (target.is_file() and HERE in target.parents and not any(p.startswith(".") for p in rel.parts)
+        ok = (target.is_file() and HERE in target.parents and not any(p.startswith(".") for p in rel.parts) and rel.parts[0] != "gallery"
               and target.suffix.lower() in {".html", ".mp4", ".webm", ".mov", ".js", ".json", ".css", ".png", ".jpg"})
         if not ok:
             raise web.HTTPNotFound()
@@ -270,6 +281,7 @@ async def main():
     print(f"laptop:  http://localhost:{a.http}")
     print(f"3D view: http://localhost:{a.http}/view3d.html")
     print(f"Pixelizer (puppet display): http://localhost:{a.http}/pixelizer.html")
+    print(f"Dance floor: http://localhost:{a.http}/dance.html" + (f"   (sending this dancer to the hub {a.hub})" if a.hub else "   (this receiver is the hub)"))
     bridge.log(f"receiver started · OSC out udp {a.osc_host}:{a.osc_port}")
     if not a.no_https:
         crt, key = make_cert(ips)
@@ -280,6 +292,7 @@ async def main():
             print(f"phone:   https://{ip}:{a.https}   (accept the certificate warning once)")
     print(f"OSC out: udp {a.osc_host}:{a.osc_port}   (change it on the page if needed)\nCtrl+C to stop.")
     asyncio.create_task(bridge.report())
+    gallery.start()
     await asyncio.Event().wait()
 
 

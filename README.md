@@ -91,6 +91,17 @@ Every message starts with `int32 width, int32 height, int32 n`, then `n` detecti
 
 TrackOSC already ships receivers for these addresses: `TrackOSC/Examples/Processing/TrackOSCReceiver3D` (oscP5, port 9527) should draw `/poses3d/arr` directly. I have **not** run it against this page. The `/hands3d` and `/faces3d` messages are additions it will ignore.
 
+## Gallery and dance floor (12-09)
+
+Everyone who is tracking appears on **`http://<hub>:8080/dance.html`**, all at once, each as their own saved avatar on their own spot of a neon floor, with a name tag. Drag to orbit, scroll to zoom out and see everyone, click an avatar to zoom in (yours opens the editor).
+
+- **Your name tag:** the full-screen calibration page has a *Your name tag* field (also in the Pixelizer and on the dance floor). Your tracker then sends a `dance` message about 20 times a second.
+- **Points, not video:** that message is 33 body points in millimetres plus the two ball centres, about 300 bytes. Nothing from the camera leaves the phone for this. Missing points are `x = -32768`.
+- **One receiver = one live person.** To put several people on one floor, run one receiver normally (the hub) and start the others with `python receiver.py --hub http://<hub-ip>:8080`. They forward their dancer's points and pass avatar saves to the hub, so every page only talks to its own receiver. Several phones can also point at the same receiver.
+- **Avatars:** draw one in the Pixelizer or the dance floor editor and *save to gallery*. It is stored as one small file, `gallery/rigs/<id>.json` (`format: "mecap-rig"`: the 14 joints and the drawing as a PNG), and can be downloaded or loaded as a `.mecap-rig.json`. Only the browser that saved it (secret key in `localStorage`, `mecap.me`) can change or delete it; *wear this avatar* lets your tracker use someone else's. Anyone without a saved drawing gets the sample figure in their own colour.
+- **Takes:** the *rec* button on the floor writes every dancer's points to `gallery/takes/<time>.jsonl` (one frame per line) on the hub. There is no replay page yet.
+- The hub drops a dancer after 20 s without a frame. Everything lives in `gallery/` (git-ignored); the hub trusts everyone on the network, so use it on a network you trust.
+
 ## What was and was not tested
 
 Tested here (Chromium, `test_clip.mp4`): page loads, rims auto-fit, unwrap, pose / hands / face models, triangulation (hand points about 1 cm ray gap), WebSocket to the bridge, and all seven OSC messages arriving over UDP with the right argument counts.
@@ -99,4 +110,4 @@ Tested here (Chromium, `test_clip.mp4`): page loads, rims auto-fit, unwrap, pose
 
 ## Files
 
-`index.html`, `receiver.py`, `ballfind.py` (OpenCV ball finder), `requirements.txt`, `test_clip.mp4` (test video), `calib_check.py` / `stereo_check.py` / `board_check.py` / `CALIBRATION_PLAN.md` (the calibration checks from earlier), `calibration_provisional.json`.
+`index.html`, `receiver.py`, `gallery.py` (dance floor hub), `dance.html` + `dance.js` (dance floor), `pixelizer.html` + `puppet.js` (drawing to puppet), `me.js` (your name / key), `ballfind.py` (OpenCV ball finder), `requirements.txt`, `test_clip.mp4` (test video), `calib_check.py` / `stereo_check.py` / `board_check.py` / `CALIBRATION_PLAN.md` (the calibration checks from earlier), `calibration_provisional.json`.

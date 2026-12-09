@@ -1,6 +1,8 @@
 // MeCap puppet: shared by puppet.html (editor) and pixelizer.html (receiver display).
-//   Rig        - the drawing (512 x 512) + its joints, saved in localStorage and synced between open pages
+//   Rig        - the drawing (512 x 512) + its joints, saved in localStorage and synced between open pages (sync:false = a plain in-memory rig,
+//                e.g. someone else's avatar on the dance floor); toFile() / fromFile() = the .mecap-rig.json format the gallery stores
 //   RigCanvas  - a canvas that shows / edits a Rig ('draw' mode paints, 'rig' mode drags joints)
+//   Puppet     - one avatar: the rig as hinged blocks, moved by tracked points (many of them can share a scene: dance.html)
 //   PuppetView - three.js view: the drawing as blocks with a set depth, hinged at the joints and driven by the live skeleton
 //                from the receiver's /view socket, plus optional geometry layers (puppet joints, MediaPipe input, balls, floor)
 import * as THREE from 'three';
@@ -33,11 +35,17 @@ function dotTexture(){ if (_dotTex) return _dotTex; const c = Object.assign(docu
 
 /* ------------------------------------------------------------------------------------------------ Rig: drawing + joints */
 export class Rig extends EventTarget {
-  constructor(){
+  constructor(opts = {}){
     super(); this.canvas = Object.assign(document.createElement('canvas'), {width: SZ, height: SZ}); this.ctx = this.canvas.getContext('2d', {willReadFrequently: true});
-    this.J = structuredClone(DEF_J); this.undoStack = []; this._cells = null;
-    addEventListener('storage', e => { if (e.key === KEY) this.load(true); });      // another open page edited the drawing
+    this.J = structuredClone(DEF_J); this.undoStack = []; this._cells = null; this.sync = opts.sync !== false;
+    if (this.sync) addEventListener('storage', e => { if (e.key === KEY) this.load(true); });      // another open page edited the drawing
   }
+  // the gallery's file format: {format:'mecap-rig', v:1, name, J, img (PNG data URL)}; meta (name, id, ...) is merged in
+  toFile(meta = {}){ return {format: 'mecap-rig', v: 1, ...meta, J: this.J, img: this.canvas.toDataURL('image/png')}; }
+  async fromFile(o, quiet){
+    if (!o || o.format !== 'mecap-rig' || typeof o.img !== 'string' || !o.J) throw new Error('not a MeCap rig file');
+    const img = new Image(); img.src = o.img; await img.decode(); if (!quiet) this.pushUndo();
+    this.J = {...DEF_J, ...o.J}; this.ctx.clearRect(0, 0, SZ, SZ); this.ctx.drawImage(img, 0, 0, SZ, SZ); this.changed(this.sync && !quiet); }
   async load(external){
     let s = null; try { s = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) {}
     if (s && s.img){ this.J = {...DEF_J, ...s.J}; const img = new Image(); img.src = s.img; await img.decode(); this.ctx.clearRect(0, 0, SZ, SZ); this.ctx.drawImage(img, 0, 0); }
@@ -46,7 +54,7 @@ export class Rig extends EventTarget {
   }
   changed(save = true){
     this._cells = null; this.dispatchEvent(new Event('change'));
-    if (save){ clearTimeout(this._st); this._st = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify({img: this.canvas.toDataURL(), J: this.J})); } catch (e) {} }, 400); }
+    if (save && this.sync){ clearTimeout(this._st); this._st = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify({img: this.canvas.toDataURL(), J: this.J})); } catch (e) {} }, 400); }
   }
   pushUndo(){ this.undoStack.push({im: this.ctx.getImageData(0, 0, SZ, SZ), J: structuredClone(this.J)}); if (this.undoStack.length > 30) this.undoStack.shift(); }
   undo(){ const u = this.undoStack.pop(); if (u){ this.ctx.putImageData(u.im, 0, 0); this.J = u.J; this.changed(); } }
@@ -69,7 +77,8 @@ export class Rig extends EventTarget {
     while (st.length){ const q = st.pop(), qx = q % SZ, qy = q / SZ | 0; if (seen[q]) continue; seen[q] = 1; const i = q * 4; if (!same(i)) continue;
       d[i] = f[0]; d[i+1] = f[1]; d[i+2] = f[2]; d[i+3] = 255; if (qx > 0) st.push(q - 1); if (qx < SZ - 1) st.push(q + 1); if (qy > 0) st.push(q - SZ); if (qy < SZ - 1) st.push(q + SZ); }
     this.ctx.putImageData(im, 0, 0); this.changed(); }
-  paintSample(){
+  // the sample figure, optionally recoloured (hue in degrees) so every dancer without a drawing looks different
+  paintSample(hue = 0){
     const x = this.ctx, J = this.J; x.clearRect(0, 0, SZ, SZ); const R = (c, a, b, w, h) => { x.fillStyle = c; x.fillRect(a, b, w, h); };
     const limb = (c, a, b, w) => { x.strokeStyle = c; x.lineWidth = w; x.lineCap = 'square'; x.beginPath(); x.moveTo(a[0], a[1]); x.lineTo(b[0], b[1]); x.stroke(); };
     R('#f2c9a0', 216, 40, 80, 88); R('#5a3a22', 212, 32, 88, 26); R('#5a3a22', 212, 32, 12, 56); R('#5a3a22', 288, 32, 12, 56);
@@ -77,7 +86,9 @@ export class Rig extends EventTarget {
     R('#1e9e55', 204, 128, 104, 172); R('#e6e8ea', 244, 128, 24, 20);
     limb('#1e9e55', J.shR, J.elR, 30); limb('#1e9e55', J.shL, J.elL, 30); limb('#f2c9a0', J.elR, J.wrR, 26); limb('#f2c9a0', J.elL, J.wrL, 26);
     R('#f2c9a0', J.wrR[0] - 14, J.wrR[1] - 6, 28, 26); R('#f2c9a0', J.wrL[0] - 14, J.wrL[1] - 6, 28, 26);
-    R('#3b4f86', 206, 300, 46, 176); R('#3b4f86', 260, 300, 46, 176); R('#2a2a2e', 202, 472, 54, 22); R('#2a2a2e', 256, 472, 54, 22); }
+    R('#3b4f86', 206, 300, 46, 176); R('#3b4f86', 260, 300, 46, 176); R('#2a2a2e', 202, 472, 54, 22); R('#2a2a2e', 256, 472, 54, 22);
+    if (hue){ const t = Object.assign(document.createElement('canvas'), {width: SZ, height: SZ}), tx = t.getContext('2d'); tx.drawImage(this.canvas, 0, 0);
+      x.clearRect(0, 0, SZ, SZ); x.filter = `hue-rotate(${hue}deg)`; x.drawImage(t, 0, 0); x.filter = 'none'; } }
   // every filled 8 x 8 cell -> one block, given to its nearest bone
   segDist(p, a, b, ext){ const bx = b[0] + (b[0] - a[0]) * ext, by = b[1] + (b[1] - a[1]) * ext, vx = bx - a[0], vy = by - a[1], l2 = vx*vx + vy*vy || 1;
     const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / l2)); return Math.hypot(p[0] - a[0] - t*vx, p[1] - a[1] - t*vy); }
@@ -132,12 +143,94 @@ export class RigCanvas {
   }
 }
 
-/* ------------------------------------------------------------------------------------------------ PuppetView: the 3D puppet */
+/* ------------------------------------------------------------------------------------------------ Puppet: one avatar */
 const SWAP = {11:12, 12:11, 13:14, 14:13, 15:16, 16:15, 17:18, 18:17, 19:20, 20:19, 21:22, 22:21, 23:24, 24:23, 25:26, 26:25, 27:28, 28:27, 29:30, 30:29, 31:32, 32:31, 1:4, 4:1, 2:5, 5:2, 3:6, 6:3, 7:8, 8:7, 9:10, 10:9};
 const Mr = new THREE.Matrix4().makeBasis(new THREE.Vector3(-1,0,0), new THREE.Vector3(0,1,0), new THREE.Vector3(0,0,1));
 export const DEF_VIEW = {mirror: true, lean: true, depthPx: 10, headPx: 30, layers: {fill: true, joints: true, input: true, balls: true, floor: true}};
 export function loadViewSettings(){ try { const s = JSON.parse(localStorage.getItem(VKEY) || 'null'); if (s) return {...DEF_VIEW, ...s, layers: {...DEF_VIEW.layers, ...s.layers}}; } catch (e) {} return structuredClone(DEF_VIEW); }
+const BOX = new THREE.BoxGeometry(1, 1, 1), BLOCK_MAT = new THREE.MeshLambertMaterial();
 
+// A rig turned into hinged blocks, moved by tracked points. Shared by the single-person PuppetView and the dance floor (one Puppet per dancer).
+// set = {mirror, lean, depthPx, headPx}. group is what you place in a scene.
+export class Puppet {
+  constructor(rig, set){ this.rig = rig; this.set = set; this.group = new THREE.Group(); this.pup = null; this.cur = {}; this.curRt = new THREE.Quaternion(); this.top = 40; this.height = 60; }
+  to3(p){ return new THREE.Vector3((p[0] - SZ/2) / CELL, (SZ - p[1]) / CELL, 0); }
+  build(){
+    const J = this.rig.J, cells = this.rig.cells(), to3 = p => this.to3(p);
+    if (this.pup){ this.group.remove(this.pup.root); this.pup.root.traverse(o => o.isInstancedMesh && o.dispose()); }
+    const root = new THREE.Group(), groups = {}, piv = {root: new THREE.Vector3(), torso: to3(J.hipR).add(to3(J.hipL)).multiplyScalar(0.5)};
+    for (const P of PARTS) if (P.pivot) piv[P.id] = to3(J[P.pivot]);
+    for (const P of PARTS) groups[P.id] = new THREE.Group();
+    for (const P of PARTS){ const par = P.parent || 'root'; (par === 'root' ? root : groups[par]).add(groups[P.id]); groups[P.id].position.copy(piv[P.id]).sub(piv[par]); }
+    const m4 = new THREE.Matrix4(), q0 = new THREE.Quaternion(), col = new THREE.Color(), dz = {torso: this.set.depthPx / CELL, head: this.set.headPx / CELL, limb: Math.max(0.5, this.set.depthPx * 0.8 / CELL)};
+    for (const P of PARTS){ const mine = cells.filter(c => c.part === P.id); if (!mine.length) continue;
+      const z = dz[P.id] ?? dz.limb, im = new THREE.InstancedMesh(BOX, BLOCK_MAT, mine.length);
+      mine.forEach((c, k) => { m4.compose(new THREE.Vector3(c.gx + 0.5 - G/2, G - c.gy - 0.5, 0).sub(piv[P.id]), q0, new THREE.Vector3(1, 1, z)); im.setMatrixAt(k, m4); im.setColorAt(k, col.setRGB(c.c[0]/255, c.c[1]/255, c.c[2]/255, THREE.SRGBColorSpace)); });
+      groups[P.id].add(im); }
+    const legs = cells.filter(c => c.part.startsWith('leg')), base = legs.length ? legs : cells;   // stiff legs stand on the floor
+    root.position.y = base.length ? -Math.min(...base.map(c => G - c.gy - 1)) : -to3(J.anR).y;
+    this.group.add(root);
+    const dir = (a, b) => to3(J[b]).sub(to3(J[a])).normalize(), rel = (a, b) => to3(J[b]).sub(to3(J[a]));
+    this.pup = {root, groups, rest: {uArmR: dir('shR','elR'), fArmR: dir('elR','wrR'), uArmL: dir('shL','elL'), fArmL: dir('elL','wrL')},
+                off: {headTop: rel('neck','headTop'), wrR: rel('elR','wrR'), wrL: rel('elL','wrL'), knR: rel('hipR','knR'), anR: rel('hipR','anR'), knL: rel('hipL','knL'), anL: rel('hipL','anL')}};
+    this.top = cells.length ? Math.max(...cells.map(c => G - c.gy)) + root.position.y : 40; this.height = Math.max(20, this.top) * 1.15;
+  }
+  dispose(){ if (this.pup) this.pup.root.traverse(o => o.isInstancedMesh && o.dispose()); this.group.removeFromParent(); this.pup = null; }
+  // tracked point i in puppet space (puppet faces +z, its right is -x); mirror swaps sides so the puppet copies you like a mirror
+  q(pts, i){ if (!pts) return null; const m = this.set.mirror, p = pts[m ? SWAP[i] ?? i : i]; return p ? new THREE.Vector3(m ? p[0] : -p[0], p[1], -p[2]) : null; }
+  targets(pts, t, now){
+    if (!pts || now - t > 1500) return null;
+    const sR = this.q(pts, 12), sL = this.q(pts, 11), hR = this.q(pts, 24), hL = this.q(pts, 23); if (!sR || !sL) return null;
+    const Rr = sR.clone().sub(sL).normalize(), U = hR && hL ? sR.clone().add(sL).sub(hR).sub(hL).normalize() : new THREE.Vector3(0, 1, 0);
+    U.sub(Rr.clone().multiplyScalar(U.dot(Rr))).normalize(); const F = new THREE.Vector3().crossVectors(U, Rr);
+    const Rt = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(Rr, U, F).multiply(Mr)), inv = Rt.clone().invert();
+    const d = (a, b) => { const A = this.q(pts, a), B = this.q(pts, b); return A && B ? B.sub(A).normalize().applyQuaternion(inv) : null; };
+    return {Rt, sMid: sR.clone().add(sL).multiplyScalar(0.5), sW: sR.distanceTo(sL), dir: {uArmR: d(12, 14), fArmR: d(14, 16), uArmL: d(11, 13), fArmL: d(13, 15)}};
+  }
+  demo(t){ const a = 0.35 + 1.1 * (0.5 + 0.5 * Math.sin(t * 1.6)), b = 0.35 + 1.1 * (0.5 + 0.5 * Math.sin(t * 1.6 + 2)), v = (x, y) => new THREE.Vector3(x, y, 0.15).normalize();
+    return {Rt: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.sin(t * 0.7) * 0.25, Math.sin(t * 0.9) * 0.06)),
+            dir: {uArmR: v(-Math.sin(a), -Math.cos(a)), fArmR: v(-Math.sin(a * 1.3), -Math.cos(a * 1.3)), uArmL: v(Math.sin(b), -Math.cos(b)), fArmL: v(Math.sin(b * 1.3), -Math.cos(b * 1.3))}}; }
+  // turn the blocks toward the targets; returns the puppet's joints in the world ({jp, T}) or null if nothing is built yet
+  pose(tg){
+    const pup = this.pup; if (!pup) return null;
+    const k = 0.35, Gp = pup.groups, I = new THREE.Quaternion();
+    this.curRt.slerp(tg.Rt, k);
+    for (const key of ['uArmR','fArmR','uArmL','fArmL']){ const v = tg.dir[key]; if (!v) continue; this.cur[key] = this.cur[key] ? this.cur[key].lerp(v, k).normalize() : v.clone(); }
+    // the skeleton is measured from the head (the camera rides on it): lean on = torso turns, head stays; lean off = torso upright, head counter-turns
+    const T = this.set.lean ? I.clone().slerp(this.curRt, 0.8) : I.clone(); Gp.torso.quaternion.copy(T);
+    Gp.head.quaternion.copy(this.set.lean ? T.clone().invert() : I.clone().slerp(this.curRt.clone().invert(), 0.8));
+    for (const s of ['R','L']){ const u = this.cur['uArm' + s], f = this.cur['fArm' + s]; if (!u || !f) continue;
+      const qU = new THREE.Quaternion().setFromUnitVectors(pup.rest['uArm' + s], u), qF = new THREE.Quaternion().setFromUnitVectors(pup.rest['fArm' + s], f);
+      Gp['uArm' + s].quaternion.copy(qU); Gp['fArm' + s].quaternion.copy(qU.clone().invert().multiply(qF)); }
+    this.group.updateWorldMatrix(true, true);
+    const W = g => g.getWorldPosition(new THREE.Vector3()), at = (g, v) => g.localToWorld(v.clone()), o = pup.off;
+    return {T, jp: {neck: W(Gp.head), headTop: at(Gp.head, o.headTop), shR: W(Gp.uArmR), elR: W(Gp.fArmR), wrR: at(Gp.fArmR, o.wrR), shL: W(Gp.uArmL), elL: W(Gp.fArmL), wrL: at(Gp.fArmL, o.wrL),
+                  hipR: W(Gp.legR), knR: at(Gp.legR, o.knR), anR: at(Gp.legR, o.anR), hipL: W(Gp.legL), knL: at(Gp.legL, o.knL), anL: at(Gp.legL, o.anL)}};
+  }
+}
+
+// The puppet's joints as bones + dots (neon: coloured dots with a soft glow). update(jp) takes the world positions Puppet.pose returned; add .group to the scene root.
+export class JointLayer {
+  constructor(neon){
+    const mat = c => new THREE.LineBasicMaterial({color: c, depthTest: false, transparent: true});
+    this.lines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(BONES.length * 6), 3)), mat('#ffffff'));
+    this.dots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.9, 10, 8), new THREE.MeshBasicMaterial({color: neon ? '#ffffff' : '#ff6bd6', depthTest: false, transparent: true}), 14);
+    this.group = new THREE.Group().add(this.lines, this.dots); this.glow = null; this.m = new THREE.Matrix4();
+    if (neon){   // joint colours: centre magenta, puppet's right cyan, left green, legs yellow; each with a soft additive halo
+      this.lines.material.opacity = 0.55; const cols = ['#ff2bd6','#ff2bd6','#2de2ff','#2de2ff','#2de2ff','#2bff88','#2bff88','#2bff88','#f5ff3b','#f5ff3b','#f5ff3b','#f5ff3b','#f5ff3b','#f5ff3b'], c = new THREE.Color();
+      this.glow = new THREE.InstancedMesh(new THREE.SphereGeometry(2.4, 12, 10), new THREE.MeshBasicMaterial({transparent: true, opacity: 0.22, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending}), 14);
+      cols.forEach((h, i) => { this.dots.setColorAt(i, c.set(h)); this.glow.setColorAt(i, c.set(h)); }); this.glow.renderOrder = 9; this.glow.frustumCulled = false; this.group.add(this.glow); }
+    for (const o of [this.lines, this.dots]) o.renderOrder = 10, o.frustumCulled = false;
+  }
+  update(jp){
+    const a = this.lines.geometry.attributes.position; BONES.forEach(([p, q], i) => { a.setXYZ(2*i, ...jp[p].toArray()); a.setXYZ(2*i+1, ...jp[q].toArray()); }); a.needsUpdate = true;
+    Object.values(jp).forEach((v, i) => { this.m.makeTranslation(v.x, v.y, v.z); this.dots.setMatrixAt(i, this.m); if (this.glow) this.glow.setMatrixAt(i, this.m); });
+    this.dots.instanceMatrix.needsUpdate = true; if (this.glow) this.glow.instanceMatrix.needsUpdate = true;
+  }
+  dispose(){ this.group.removeFromParent(); this.lines.geometry.dispose(); this.dots.dispose(); this.glow && this.glow.dispose(); }
+}
+
+/* ------------------------------------------------------------------------------------------------ PuppetView: the 3D puppet on its own */
 export class PuppetView {
   // opts: onLog(lines[]), onStatus({live, fps, n, stale}), background colour, style 'neon' (dot floor, glowing joints, wire balls), hide: layer names never shown
   constructor(container, rig, opts = {}){
@@ -150,30 +243,19 @@ export class PuppetView {
     sc.add(new THREE.HemisphereLight('#ffffff', '#3a3f48', 1.25)); const sun = new THREE.DirectionalLight('#ffffff', 1.7); sun.position.set(40, 70, 60); sc.add(sun);
     const neon = this.neon = opts.style === 'neon'; this.hide = new Set(opts.hide || []);
     this.floor = new THREE.Group(); sc.add(this.floor);
-    if (neon){   // halftone floor: a disc of round dots that fade out toward the edge
-      const pos = [], col = [], c = new THREE.Color();
-      for (let x = -84; x <= 84; x += 3.5) for (let z = -84; z <= 84; z += 3.5){ const r = Math.hypot(x, z); if (r > 84) continue; pos.push(x, 0, z); const f = 1 - r / 84;
-        c.set(r < 30 ? '#2de2ff' : r < 58 ? '#8a5cff' : '#ff2bd6').multiplyScalar(0.25 + 0.75 * f * f); col.push(c.r, c.g, c.b); }
-      const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)).setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-      this.floor.add(new THREE.Points(g, new THREE.PointsMaterial({size: 1.5, map: dotTexture(), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending})));
-    } else this.floor.add(new THREE.GridHelper(140, 28, '#4fc3c8', '#1d2229'));
-    this.box = new THREE.BoxGeometry(1, 1, 1); this.mat = new THREE.MeshLambertMaterial();
+    if (neon) this.floor.add(neonFloor(84)); else this.floor.add(new THREE.GridHelper(140, 28, '#4fc3c8', '#1d2229'));
+    this.puppet = new Puppet(rig, this.set); sc.add(this.puppet.group);
     // geometry layers drawn over the puppet
     const lineMat = c => new THREE.LineBasicMaterial({color: c, depthTest: false, transparent: true});
-    const dotMat = c => new THREE.MeshBasicMaterial({color: c, depthTest: false, transparent: true}), dotG = new THREE.SphereGeometry(0.9, 10, 8);
-    this.jLines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(BONES.length * 6), 3)), lineMat('#ffffff'));
-    this.jDots = new THREE.InstancedMesh(dotG, dotMat(neon ? '#ffffff' : '#ff6bd6'), 14); this.jLayer = new THREE.Group().add(this.jLines, this.jDots);
-    if (neon){   // joint colours: centre magenta, puppet's right cyan, left green, legs yellow; each with a soft additive halo
-      this.jLines.material.opacity = 0.55; const cols = ['#ff2bd6','#ff2bd6','#2de2ff','#2de2ff','#2de2ff','#2bff88','#2bff88','#2bff88','#f5ff3b','#f5ff3b','#f5ff3b','#f5ff3b','#f5ff3b','#f5ff3b'], c = new THREE.Color();
-      this.jGlow = new THREE.InstancedMesh(new THREE.SphereGeometry(2.4, 12, 10), new THREE.MeshBasicMaterial({transparent: true, opacity: 0.22, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending}), 14);
-      cols.forEach((h, i) => { this.jDots.setColorAt(i, c.set(h)); this.jGlow.setColorAt(i, c.set(h)); }); this.jGlow.renderOrder = 9; this.jGlow.frustumCulled = false; this.jLayer.add(this.jGlow); }
+    const dotMat = c => new THREE.MeshBasicMaterial({color: c, depthTest: false, transparent: true});
+    this.joints = new JointLayer(neon); this.jLayer = this.joints.group;
     this.iLines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(MP_CONNS.length * 6), 3)), lineMat('#4fc3c8'));
     this.iDots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.7, 8, 6), dotMat('#bff6f8'), 33); this.iLayer = new THREE.Group().add(this.iLines, this.iDots);
-    for (const o of [this.jLines, this.jDots, this.iLines, this.iDots]) o.renderOrder = 10, o.frustumCulled = false;
+    for (const o of [this.iLines, this.iDots]) o.renderOrder = 10, o.frustumCulled = false;
     const ballMat = neon ? new THREE.MeshBasicMaterial({color: '#e9ecef', wireframe: true, transparent: true, opacity: 0.45}) : new THREE.MeshPhongMaterial({color: '#c9ced6', specular: '#ffffff', shininess: 90, transparent: true, opacity: 0.85});
     this.balls = [0, 1].map(() => new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), ballMat)); this.bLayer = new THREE.Group().add(...this.balls);
     sc.add(this.jLayer, this.iLayer, this.bLayer);
-    this.pupH = 60; this.cur = {}; this.curRt = new THREE.Quaternion(); this.live = {pts: null, t: 0, stale: false, Cs: null, ballMm: 80}; this.fps = []; this.pup = null;
+    this.pupH = 60; this.live = {pts: null, t: 0, stale: false, Cs: null, ballMm: 80}; this.fps = [];
     new ResizeObserver(() => this.fit()).observe(container); this.container = container;
     rig.addEventListener('change', () => { clearTimeout(this._bt); this._bt = setTimeout(() => this.build(), 120); });
     this.connect(); this.applyLayers(); this.build(); this.fit();
@@ -182,32 +264,11 @@ export class PuppetView {
   save(){ try { localStorage.setItem(VKEY, JSON.stringify(this.set)); } catch (e) {} }
   setOption(k, v){ this.set[k] = v; this.save(); if (k === 'depthPx' || k === 'headPx') this.build(); }
   setLayer(k, v){ this.set.layers[k] = v; this.save(); this.applyLayers(); }
-  applyLayers(){ const L = this.set.layers, on = k => L[k] && !this.hide.has(k); if (this.pup) this.pup.root.visible = on('fill'); this.jLayer.visible = on('joints'); this.iLayer.visible = on('input'); this.bLayer.visible = on('balls'); this.floor.visible = on('floor'); }
+  applyLayers(){ const L = this.set.layers, on = k => L[k] && !this.hide.has(k); if (this.puppet.pup) this.puppet.pup.root.visible = on('fill'); this.jLayer.visible = on('joints'); this.iLayer.visible = on('input'); this.bLayer.visible = on('balls'); this.floor.visible = on('floor'); }
   frame(){ const c = this.cam, vf = THREE.MathUtils.degToRad(c.fov) / 2, hf = Math.atan(Math.tan(vf) * c.aspect), need = this.pupH * 0.66;
     const dist = Math.max(need / Math.tan(vf), need * 0.95 / Math.tan(hf)), d = c.position.clone().sub(this.ctl.target).normalize(); c.position.copy(this.ctl.target).add(d.multiplyScalar(dist)); }
   fit(){ const w = this.container.clientWidth, h = this.container.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h, false); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); this.frame(); }
-  to3(p){ return new THREE.Vector3((p[0] - SZ/2) / CELL, (SZ - p[1]) / CELL, 0); }
-  build(){
-    const J = this.rig.J, cells = this.rig.cells(), to3 = p => this.to3(p);
-    if (this.pup){ this.scene.remove(this.pup.root); this.pup.root.traverse(o => o.isInstancedMesh && o.dispose()); }
-    const root = new THREE.Group(), groups = {}, piv = {root: new THREE.Vector3(), torso: to3(J.hipR).add(to3(J.hipL)).multiplyScalar(0.5)};
-    for (const P of PARTS) if (P.pivot) piv[P.id] = to3(J[P.pivot]);
-    for (const P of PARTS) groups[P.id] = new THREE.Group();
-    for (const P of PARTS){ const par = P.parent || 'root'; (par === 'root' ? root : groups[par]).add(groups[P.id]); groups[P.id].position.copy(piv[P.id]).sub(piv[par]); }
-    const m4 = new THREE.Matrix4(), q0 = new THREE.Quaternion(), col = new THREE.Color(), dz = {torso: this.set.depthPx / CELL, head: this.set.headPx / CELL, limb: Math.max(0.5, this.set.depthPx * 0.8 / CELL)};
-    for (const P of PARTS){ const mine = cells.filter(c => c.part === P.id); if (!mine.length) continue;
-      const z = dz[P.id] ?? dz.limb, im = new THREE.InstancedMesh(this.box, this.mat, mine.length);
-      mine.forEach((c, k) => { m4.compose(new THREE.Vector3(c.gx + 0.5 - G/2, G - c.gy - 0.5, 0).sub(piv[P.id]), q0, new THREE.Vector3(1, 1, z)); im.setMatrixAt(k, m4); im.setColorAt(k, col.setRGB(c.c[0]/255, c.c[1]/255, c.c[2]/255, THREE.SRGBColorSpace)); });
-      groups[P.id].add(im); }
-    const legs = cells.filter(c => c.part.startsWith('leg')), base = legs.length ? legs : cells;   // stiff legs stand on the floor
-    root.position.y = base.length ? -Math.min(...base.map(c => G - c.gy - 1)) : -to3(J.anR).y;
-    this.scene.add(root);
-    const dir = (a, b) => to3(J[b]).sub(to3(J[a])).normalize(), rel = (a, b) => to3(J[b]).sub(to3(J[a]));
-    this.pup = {root, groups, rest: {uArmR: dir('shR','elR'), fArmR: dir('elR','wrR'), uArmL: dir('shL','elL'), fArmL: dir('elL','wrL')},
-                off: {headTop: rel('neck','headTop'), wrR: rel('elR','wrR'), wrL: rel('elL','wrL'), knR: rel('hipR','knR'), anR: rel('hipR','anR'), knL: rel('hipL','knL'), anL: rel('hipL','anL')}};
-    const top = cells.length ? Math.max(...cells.map(c => G - c.gy)) + root.position.y : 40; this.ctl.target.set(0, top * 0.55, 0); this.pupH = Math.max(20, top) * 1.15; this.frame();
-    this.applyLayers();
-  }
+  build(){ this.puppet.build(); this.ctl.target.set(0, this.puppet.top * 0.55, 0); this.pupH = this.puppet.height; this.frame(); this.applyLayers(); }
   connect(){
     const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/view');
     ws.onopen = () => this.opts.onLog && this.opts.onLog(['(connected to the receiver)']);
@@ -216,41 +277,14 @@ export class PuppetView {
       else if (m.cmd === 'log' && this.opts.onLog) this.opts.onLog(m.lines || [m.line]); };
     ws.onclose = () => { this.opts.onLog && this.opts.onLog(['(receiver not reachable, retrying…)']); setTimeout(() => this.connect(), 1500); };
   }
-  // tracked point i in puppet space (puppet faces +z, its right is -x); mirror swaps sides so the puppet copies you like a mirror
-  q(i){ const P = this.live.pts; if (!P) return null; const p = P[this.set.mirror ? SWAP[i] ?? i : i]; return p ? new THREE.Vector3(this.set.mirror ? p[0] : -p[0], p[1], -p[2]) : null; }
-  targets(now){
-    if (!this.live.pts || now - this.live.t > 1500) return null;
-    const sR = this.q(12), sL = this.q(11), hR = this.q(24), hL = this.q(23); if (!sR || !sL) return null;
-    const Rr = sR.clone().sub(sL).normalize(), U = hR && hL ? sR.clone().add(sL).sub(hR).sub(hL).normalize() : new THREE.Vector3(0, 1, 0);
-    U.sub(Rr.clone().multiplyScalar(U.dot(Rr))).normalize(); const F = new THREE.Vector3().crossVectors(U, Rr);
-    const Rt = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(Rr, U, F).multiply(Mr)), inv = Rt.clone().invert();
-    const d = (a, b) => { const A = this.q(a), B = this.q(b); return A && B ? B.sub(A).normalize().applyQuaternion(inv) : null; };
-    return {Rt, sMid: sR.clone().add(sL).multiplyScalar(0.5), sW: sR.distanceTo(sL), dir: {uArmR: d(12, 14), fArmR: d(14, 16), uArmL: d(11, 13), fArmL: d(13, 15)}};
-  }
-  demo(t){ const a = 0.35 + 1.1 * (0.5 + 0.5 * Math.sin(t * 1.6)), b = 0.35 + 1.1 * (0.5 + 0.5 * Math.sin(t * 1.6 + 2)), v = (x, y) => new THREE.Vector3(x, y, 0.15).normalize();
-    return {Rt: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.sin(t * 0.7) * 0.25, Math.sin(t * 0.9) * 0.06)),
-            dir: {uArmR: v(-Math.sin(a), -Math.cos(a)), fArmR: v(-Math.sin(a * 1.3), -Math.cos(a * 1.3)), uArmL: v(Math.sin(b), -Math.cos(b)), fArmL: v(Math.sin(b * 1.3), -Math.cos(b * 1.3))}}; }
+  q(i){ return this.puppet.q(this.live.pts, i); }
   tick(){
     const now = performance.now(); while (this.fps.length && now - this.fps[0] > 1000) this.fps.shift();
-    let tg = this.targets(now); const live = !!tg; if (!tg) tg = this.demo(now / 1000);
+    let tg = this.puppet.targets(this.live.pts, this.live.t, now); const live = !!tg; if (!tg) tg = this.puppet.demo(now / 1000);
     if (this.opts.onStatus) this.opts.onStatus({live, fps: this.fps.length, stale: this.live.stale, ever: !!this.live.t, n: this.live.pts ? this.live.pts.filter(Boolean).length : 0});
-    const pup = this.pup;
-    if (pup){ const k = 0.35, Gp = pup.groups, I = new THREE.Quaternion();
-      this.curRt.slerp(tg.Rt, k);
-      for (const key of ['uArmR','fArmR','uArmL','fArmL']){ const v = tg.dir[key]; if (!v) continue; this.cur[key] = this.cur[key] ? this.cur[key].lerp(v, k).normalize() : v.clone(); }
-      // the skeleton is measured from the head (the camera rides on it): lean on = torso turns, head stays; lean off = torso upright, head counter-turns
-      const T = this.set.lean ? I.clone().slerp(this.curRt, 0.8) : I.clone(); Gp.torso.quaternion.copy(T);
-      Gp.head.quaternion.copy(this.set.lean ? T.clone().invert() : I.clone().slerp(this.curRt.clone().invert(), 0.8));
-      for (const s of ['R','L']){ const u = this.cur['uArm' + s], f = this.cur['fArm' + s]; if (!u || !f) continue;
-        const qU = new THREE.Quaternion().setFromUnitVectors(pup.rest['uArm' + s], u), qF = new THREE.Quaternion().setFromUnitVectors(pup.rest['fArm' + s], f);
-        Gp['uArm' + s].quaternion.copy(qU); Gp['fArm' + s].quaternion.copy(qU.clone().invert().multiply(qF)); }
-      pup.root.updateMatrixWorld(true);
-      // puppet joints in the world
-      const W = g => g.getWorldPosition(new THREE.Vector3()), at = (g, v) => g.localToWorld(v.clone()), o = pup.off;
-      const jp = {neck: W(Gp.head), headTop: at(Gp.head, o.headTop), shR: W(Gp.uArmR), elR: W(Gp.fArmR), wrR: at(Gp.fArmR, o.wrR), shL: W(Gp.uArmL), elL: W(Gp.fArmL), wrL: at(Gp.fArmL, o.wrL),
-                  hipR: W(Gp.legR), knR: at(Gp.legR, o.knR), anR: at(Gp.legR, o.anR), hipL: W(Gp.legL), knL: at(Gp.legL, o.knL), anL: at(Gp.legL, o.anL)};
-      if (this.jLayer.visible){ const a = this.jLines.geometry.attributes.position; BONES.forEach(([p, q], i) => { a.setXYZ(2*i, ...jp[p].toArray()); a.setXYZ(2*i+1, ...jp[q].toArray()); }); a.needsUpdate = true;
-        const m = new THREE.Matrix4(); Object.values(jp).forEach((v, i) => { m.makeTranslation(v.x, v.y, v.z); this.jDots.setMatrixAt(i, m); if (this.jGlow) this.jGlow.setMatrixAt(i, m); }); this.jDots.instanceMatrix.needsUpdate = true; if (this.jGlow) this.jGlow.instanceMatrix.needsUpdate = true; }
+    const r = this.puppet.pose(tg);
+    if (r){ const {jp, T} = r;
+      if (this.jLayer.visible) this.joints.update(jp);
       // a copy of the tracker's own skeleton (MediaPipe points as triangulated), scaled to the puppet's shoulders and turned like its torso
       const showIn = live && (this.iLayer.visible || this.bLayer.visible); this.iLines.visible = this.iDots.visible = this.balls[0].visible = this.balls[1].visible = showIn;
       if (showIn){ const sMidP = jp.shR.clone().add(jp.shL).multiplyScalar(0.5), kS = jp.shR.distanceTo(jp.shL) / Math.max(0.05, tg.sW), Rin = T.clone().multiply(tg.Rt.clone().invert());
@@ -264,4 +298,13 @@ export class PuppetView {
     }
     this.ctl.update(); this.renderer.render(this.scene, this.cam);
   }
+}
+
+// halftone floor: a disc of round dots that fade out toward the edge (cyan centre, violet, magenta rim)
+export function neonFloor(R, step = 3.5, size = Math.max(1.5, step * 0.43)){
+  const pos = [], col = [], c = new THREE.Color();
+  for (let x = -R; x <= R; x += step) for (let z = -R; z <= R; z += step){ const r = Math.hypot(x, z); if (r > R) continue; pos.push(x, 0, z); const f = 1 - r / R;
+    c.set(r < R * 0.36 ? '#2de2ff' : r < R * 0.69 ? '#8a5cff' : '#ff2bd6').multiplyScalar(0.25 + 0.75 * f * f); col.push(c.r, c.g, c.b); }
+  const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)).setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return new THREE.Points(g, new THREE.PointsMaterial({size, map: dotTexture(), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending}));
 }
