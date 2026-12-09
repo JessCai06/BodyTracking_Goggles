@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>MeCap puppet editor</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:#0c0d10;color:#e6e8ea;font:13px system-ui,sans-serif}
+  body{display:flex;flex-direction:column}
+  header{display:flex;align-items:center;gap:12px;padding:10px 16px;flex-wrap:wrap;border-bottom:1px solid #1f232a}
+  header h1{margin:0;font-size:16px;font-weight:600;color:#e8a0a0}
+  header a{color:#4fc3c8}
+  .pill{padding:3px 10px;border-radius:12px;background:#171a1f;color:#9aa3ad}
+  .pill.ok{color:#5be28a} .pill.bad{color:#ffb85c}
+  main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(320px,1fr);gap:14px;padding:14px}
+  @media (max-width:1000px){ main{grid-template-columns:1fr} }
+  .pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .pane{background:#121419;border:1px solid #1f232a;border-radius:10px;padding:10px}
+  .pane h2{margin:0 0 8px;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#9aa3ad}
+  .sheet{display:block;width:100%;aspect-ratio:1;border-radius:6px;background:repeating-conic-gradient(#1b1e24 0 25%,#16181d 0 50%) 0 0/32px 32px}
+  .bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}
+  .bar button,.bar label.btn{background:#1b1e24;color:#e6e8ea;border:1px solid #2a2f38;border-radius:6px;padding:5px 10px;font:inherit;cursor:pointer}
+  .bar button.on{background:#244a4c;border-color:#4fc3c8}
+  .sw{width:22px;height:22px;border-radius:5px;border:2px solid #2a2f38;cursor:pointer}
+  .sw.on{border-color:#fff}
+  .hint{color:#8b939c;line-height:1.45;margin-top:8px}
+  #view{height:min(78vh,720px);min-height:360px;border-radius:8px;overflow:hidden}
+  input[type=range]{width:110px}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head><body>
+<header>
+  <h1>MeCap puppet editor</h1>
+  <span class="pill" id="pLive">connecting…</span>
+  <span style="flex:1"></span><a href="pixelizer.html">open the Pixelizer display →</a>
+</header>
+<main>
+  <section>
+    <div class="pair">
+      <div class="pane"><h2>Draw</h2><canvas class="sheet" id="cDraw"></canvas></div>
+      <div class="pane"><h2>Rig (drag the dots)</h2><canvas class="sheet" id="cRig"></canvas></div>
+    </div>
+    <div class="pane" style="margin-top:10px">
+      <div class="bar" id="pal" style="margin-top:0"></div>
+      <div class="bar">
+        <button id="bPen" class="on">✏ Pen</button><button id="bFill">🪣 Fill</button><button id="bErase">Eraser</button>
+        <span>size</span><input type="range" id="size" min="2" max="60" value="14"><input type="color" id="col" value="#3b6fb6" title="any colour">
+        <label><input type="checkbox" id="guide" checked> guide</label>
+      </div>
+      <div class="bar">
+        <button id="bUndo">Undo</button><button id="bClear">Clear</button><button id="bSample">Sample character</button><button id="bReset">Reset joints</button>
+        <label class="btn">Load image<input type="file" id="file" accept="image/*" hidden></label>
+        <label><input type="checkbox" id="parts" checked> colour the parts on the rig</label>
+      </div>
+      <div class="hint">Draw a character facing you, standing on the guide, arms a little away from the body; Fill makes outlines solid. On the right, drag the dots onto your drawing (head top, neck, shoulders, elbows, wrists, hips, knees, ankles): every block goes to its nearest bone. The legs stay straight and planted because the tracker has no leg data. Your drawing is shared with the Pixelizer display.</div>
+    </div>
+  </section>
+  <section class="pane" style="display:flex;flex-direction:column">
+    <h2>3D puppet</h2>
+    <div id="view"></div>
+    <div class="bar">
+      <label><input type="checkbox" id="mirror"> mirror</label><label><input type="checkbox" id="lean"> torso leans with you</label>
+      <span>body depth</span><input type="range" id="depth" min="2" max="120" step="2"><span id="depthV"></span>
+      <span>head depth</span><input type="range" id="hdepth" min="2" max="120" step="2"><span id="hdepthV"></span>
+    </div>
+    <div class="bar" id="layers"></div>
+  </section>
+</main>
+<script type="module">
+import { Rig, RigCanvas, PuppetView, PALETTE } from './puppet.js';
+const $ = id => document.getElementById(id);
+const rig = new Rig(), tools = {tool: 'pen', color: '#3b6fb6', size: 14};
+const drawC = new RigCanvas($('cDraw'), rig, {mode: 'draw', tools, guide: true, parts: false, bones: false});
+const rigC = new RigCanvas($('cRig'), rig, {mode: 'rig', tools, parts: true, bones: true}); rigC.setMode('rig');
+for (const c of PALETTE){ const d = document.createElement('div'); d.className = 'sw'; d.style.background = c; d.onclick = () => { tools.color = c; $('col').value = c; [...$('pal').children].forEach(x => x.classList.toggle('on', x === d)); }; $('pal').append(d); }
+$('col').oninput = e => { tools.color = e.target.value; [...$('pal').children].forEach(x => x.classList.remove('on')); };
+$('size').oninput = e => tools.size = +e.target.value;
+const setTool = t => { tools.tool = t; for (const [id, k] of [['bPen','pen'],['bFill','fill'],['bErase','erase']]) $(id).classList.toggle('on', k === t); };
+$('bPen').onclick = () => setTool('pen'); $('bFill').onclick = () => setTool('fill'); $('bErase').onclick = () => setTool('erase');
+$('bUndo').onclick = () => rig.undo(); $('bClear').onclick = () => rig.clear(); $('bSample').onclick = () => rig.sample(); $('bReset').onclick = () => rig.resetJoints();
+$('file').onchange = e => { if (e.target.files[0]) rig.loadImage(e.target.files[0]); e.target.value = ''; };
+$('guide').onchange = e => { drawC.guide = e.target.checked; drawC.dirty = true; };
+$('parts').onchange = e => { rigC.parts = e.target.checked; rigC.dirty = true; };
+
+await rig.load();
+const view = new PuppetView($('view'), rig, {onStatus: s => { const e = $('pLive'); e.textContent = s.live ? `live · ${s.fps} frames/s · ${s.n} points` : s.ever ? 'no skeleton right now: demo motion' : 'no tracker page sending: demo motion'; e.className = 'pill ' + (s.live ? 'ok' : 'bad'); }});
+const S = view.set;
+$('mirror').checked = S.mirror; $('lean').checked = S.lean; $('depth').value = S.depthPx; $('hdepth').value = S.headPx;
+const showDepth = () => { $('depthV').textContent = `${S.depthPx} px`; $('hdepthV').textContent = `${S.headPx} px`; }; showDepth();
+$('mirror').onchange = e => view.setOption('mirror', e.target.checked); $('lean').onchange = e => view.setOption('lean', e.target.checked);
+$('depth').oninput = e => { view.setOption('depthPx', +e.target.value); showDepth(); }; $('hdepth').oninput = e => { view.setOption('headPx', +e.target.value); showDepth(); };
+for (const [k, l] of [['fill','3D fill'],['joints','puppet joints'],['input','tracker skeleton'],['balls','balls'],['floor','floor']]){
+  const lab = document.createElement('label'), cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = S.layers[k]; cb.onchange = () => view.setLayer(k, cb.checked); lab.append(cb, ' ' + l); $('layers').append(lab); }
+</script></body></html>

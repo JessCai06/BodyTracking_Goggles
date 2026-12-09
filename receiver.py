@@ -24,7 +24,7 @@ import socket
 import ssl
 import struct
 import time
-from collections import Counter
+from collections import Counter, deque
 from pathlib import Path
 
 from aiohttp import WSMsgType, web
@@ -121,6 +121,17 @@ class Bridge:
         self.bytes = 0
         self.clients = 0
         self.viewers = set()
+        self.logbuf = deque(maxlen=300)   # recent console lines, shown in the Pixelizer page's log box
+        self.view_frames = 0
+
+    def log(self, msg):
+        """Print to the console and send the line to every viewer page (pixelizer.html shows it)."""
+        print(msg)
+        line = f"{datetime.datetime.now():%H:%M:%S}  {msg}"
+        self.logbuf.append(line)
+        data = json.dumps({"cmd": "log", "line": line})
+        for v in list(self.viewers):
+            asyncio.ensure_future(v.send_str(data))
 
     def send(self, packet):
         if len(packet) > 65000:
@@ -134,7 +145,7 @@ class Bridge:
         ws = web.WebSocketResponse(max_msg_size=8 * 1024 * 1024, heartbeat=15)
         await ws.prepare(request)
         self.clients += 1
-        print(f"[ws] page connected from {request.remote}")
+        self.log(f"[ws] tracker page connected from {request.remote}")
         await ws.send_json({"type": "hello", "osc": list(self.target)})
         async for msg in ws:
             if msg.type == WSMsgType.BINARY:
@@ -145,27 +156,30 @@ class Bridge:
                 except ValueError:
                     continue
                 if m.get("cmd") == "view":
+                    self.view_frames += 1
                     for v in list(self.viewers):
                         asyncio.ensure_future(v.send_str(msg.data))
                 elif m.get("cmd") == "osc":
                     self.target = (str(m["host"]), int(m["port"]))
-                    print(f"[osc] target is now {self.target[0]}:{self.target[1]}")
+                    self.log(f"[osc] target is now {self.target[0]}:{self.target[1]}")
                     await ws.send_json({"type": "hello", "osc": list(self.target)})
         self.clients -= 1
-        print("[ws] page disconnected")
+        self.log("[ws] tracker page disconnected")
         return ws
 
     async def view(self, request):
         """3D viewer sockets (view3d.html): receive every /poses3d/arr frame as JSON."""
         ws = web.WebSocketResponse(heartbeat=15)
         await ws.prepare(request)
+        await ws.send_str(json.dumps({"cmd": "log", "lines": list(self.logbuf)}))
         self.viewers.add(ws)
-        print(f"[view] 3D viewer connected from {request.remote}")
+        self.log(f"[view] viewer connected from {request.remote}")
         try:
             async for _ in ws:
                 pass
         finally:
             self.viewers.discard(ws)
+            self.log("[view] viewer disconnected")
         return ws
 
     async def cal(self, request):
@@ -183,7 +197,7 @@ class Bridge:
             return ws
         tracker = BallTracker()
         loop = asyncio.get_running_loop()
-        print(f"[cal] auto-calibration connected from {request.remote}")
+        self.log(f"[cal] auto-calibration connected from {request.remote}")
         async for msg in ws:
             if msg.type == WSMsgType.BINARY:
                 img = cv2.imdecode(np.frombuffer(msg.data, np.uint8), cv2.IMREAD_COLOR)
@@ -198,13 +212,14 @@ class Bridge:
     async def report(self):
         while True:
             await asyncio.sleep(2)
-            if self.counts:
+            if self.counts or self.view_frames:
                 total = sum(self.counts.values())
                 per = ", ".join(f"{a} x{n // 2}/s" if n >= 2 else a for a, n in sorted(self.counts.items()))
-                print(f"[osc] -> {self.target[0]}:{self.target[1]}  {total / 2:.0f} packets/s, "
-                      f"{self.bytes / 2048:.1f} KB/s   {per}")
+                self.log(f"[osc] -> {self.target[0]}:{self.target[1]}  {total / 2:.0f} packets/s, "
+                         f"{self.bytes / 2048:.1f} KB/s   {per}   skeleton frames {self.view_frames / 2:.0f}/s")
                 self.counts.clear()
                 self.bytes = 0
+                self.view_frames = 0
 
 
 async def main():
@@ -229,7 +244,7 @@ async def main():
         d.mkdir(exist_ok=True)
         f = d / f"phone-{datetime.datetime.now():%Y%m%d-%H%M%S}.{ext}"
         f.write_bytes(await request.read())
-        print(f"[rec] saved {f} ({f.stat().st_size / 1e6:.1f} MB)")
+        bridge.log(f"[rec] saved {f.name} ({f.stat().st_size / 1e6:.1f} MB)")
         return web.Response(text=f.name)
 
     async def index(_):
@@ -254,6 +269,8 @@ async def main():
     ips = lan_ips()
     print(f"laptop:  http://localhost:{a.http}")
     print(f"3D view: http://localhost:{a.http}/view3d.html")
+    print(f"Pixelizer (puppet display): http://localhost:{a.http}/pixelizer.html")
+    bridge.log(f"receiver started · OSC out udp {a.osc_host}:{a.osc_port}")
     if not a.no_https:
         crt, key = make_cert(ips)
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
