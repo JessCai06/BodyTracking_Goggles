@@ -19,6 +19,8 @@
   #src{width:100%;background:#000;border-radius:4px;display:block}
   #vid{position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
   canvas.v{width:100%;aspect-ratio:1/1;background:#000;border-radius:4px;display:block}
+  canvas.v.wide{aspect-ratio:auto}
+  #unwrapCard .fourgrid{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
   canvas.p{width:100%;aspect-ratio:2/1;background:#000;border-radius:4px;display:block}
   .fourgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}
   .cap{display:flex;justify-content:space-between;color:var(--mut);font-size:12px;margin:0 0 3px}
@@ -129,14 +131,24 @@
         <div><div class="cap"><b>right + geometry</b><span id="hR"></span></div><canvas class="v" id="xR"></canvas></div>
       </div>
     </div>
-    <div class="card" style="margin-top:12px" id="unwrapCard">
-      <h2>Stage 3b · Fully unwrapped (flat, no ball, upright lines straight) — the pose model's input when Pose model input = unwrap — clean, then with geometry</h2>
-      <div class="hint">Left to right = directions around the wearer, top to bottom = up to down, turned toward the torso aim. Columns follow the rig's up axis, so upright lines (door edges, the column, the rig pole) come out straight; level lines still curve, as in any panorama this wide.</div>
+    <div class="card" style="margin-top:12px" id="unwrapACard">
+      <h2>Stage 3a · Half-unwrapped panorama — the pose model's input (Pose model input = unwrap3a, the default) — clean, then with geometry</h2>
+      <div class="hint">The earlier stage 3b: a mercator panorama blended halfway with the stage 3 fisheye crop. Lines still bend a little, but the pose model finds the most landmarks here.</div>
       <div class="fourgrid">
-        <div><div class="cap"><b>left clean</b><span id="unL"></span></div><canvas class="v" id="uL"></canvas></div>
-        <div><div class="cap"><b>right clean</b><span id="unR"></span></div><canvas class="v" id="uR"></canvas></div>
-        <div><div class="cap"><b>left + geometry</b><span id="ugL"></span></div><canvas class="v" id="yL"></canvas></div>
-        <div><div class="cap"><b>right + geometry</b><span id="ugR"></span></div><canvas class="v" id="yR"></canvas></div>
+        <div><div class="cap"><b>left clean</b><span id="unaL"></span></div><canvas class="v" id="uaL"></canvas></div>
+        <div><div class="cap"><b>right clean</b><span id="unaR"></span></div><canvas class="v" id="uaR"></canvas></div>
+        <div><div class="cap"><b>left + geometry</b><span id="ugaL"></span></div><canvas class="v" id="yaL"></canvas></div>
+        <div><div class="cap"><b>right + geometry</b><span id="ugaR"></span></div><canvas class="v" id="yaR"></canvas></div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:12px" id="unwrapCard">
+      <h2>Stage 3b · Fully unwrapped (flat, no ball, straight lines straight) — the pose model's input when Pose model input = unwrap — clean, then with geometry</h2>
+      <div class="hint">Rectilinear (default): a normal flat camera view facing the torso, so every straight line (walls, door frames, the rig pole) stays straight; upright lines lean in a little toward the top, as in any photo taken looking down. Wider than about 100° stretches the edges and the pose model does worse. Mercator / equirect instead give a wider panorama in which only upright lines stay straight.</div>
+      <div class="fourgrid">
+        <div><div class="cap"><b>left clean</b><span id="unL"></span></div><canvas class="v wide" id="uL"></canvas></div>
+        <div><div class="cap"><b>right clean</b><span id="unR"></span></div><canvas class="v wide" id="uR"></canvas></div>
+        <div><div class="cap"><b>left + geometry</b><span id="ugL"></span></div><canvas class="v wide" id="yL"></canvas></div>
+        <div><div class="cap"><b>right + geometry</b><span id="ugR"></span></div><canvas class="v wide" id="yR"></canvas></div>
       </div>
     </div>
     <div class="card" style="margin-top:12px" id="card3d">
@@ -297,13 +309,19 @@ const SCHEMA = [
   {g:'Steered person crop (replaces the level view when on)'},
   {k:'steer', l:'Steer crop onto the person', t:'check', def:true},
   {k:'cropProj', l:'Person-crop projection (fisheye = equidistant, stereo = stereographic: wide like fisheye but keeps local shapes)', t:'select', opts:['fisheye','stereo','perspective'], def:'fisheye'},
-  {k:'trackSrc', l:'Pose model input (unwrap = stage 3b, the fully unwrapped flat image; crop = the stage 3 fisheye crop)', t:'select', opts:['unwrap','crop'], def:'unwrap'},
-  {k:'unwrapAxis', l:'Unwrap: columns follow (vertical = the rig up axis, so door edges / the pole come out straight; aim = tilted with the crop, lines bow)', t:'select', opts:['vertical','aim'], def:'vertical'},
-  {k:'unwrapProj', l:'Unwrap: row spacing (mercator = shapes keep their proportions; equirect = equal degrees per row, bodies look squat near the bottom)', t:'select', opts:['mercator','equirect'], def:'mercator'},
-  {k:'unwrapMix', l:'Stage 3b blend: 0 = the stage 3 fisheye crop, 1 = fully straightened (upright lines straight); 0.5 = halfway', t:'range', min:0, max:1, step:0.05, def:0.5},
+  {k:'trackSrc', l:'Pose model input (unwrap3a = stage 3a, the half-unwrapped panorama, tracks best; unwrap = stage 3b, the straight-line view; crop = the stage 3 fisheye crop)', t:'select', opts:['unwrap3a','unwrap','crop'], def:'unwrap3a'},
+  {k:'a3Mix', l:'Stage 3a blend: 0 = the stage 3 fisheye crop, 1 = the full panorama (0.5 tracked best)', t:'range', min:0, max:1, step:0.05, def:0.5},
+  {k:'a3Lon', l:'Stage 3a: horizontal span °', t:'range', min:120, max:300, step:10, def:200},
+  {k:'a3Up', l:'Stage 3a: move the centre up °', t:'range', min:-30, max:60, step:5, def:10},
+  {k:'a3Axis', l:'Stage 3a: columns follow (vertical = the rig up axis, so door edges come out upright; aim = tilted with the crop)', t:'select', opts:['vertical','aim'], def:'vertical'},
+  {k:'unwrapAxis', l:'Unwrap: orientation (aim = the view faces the torso: with rectilinear every line is straight and upright lines lean in a little toward the top; vertical = the view stays level: upright lines stay upright, but rectilinear then stretches the body)', t:'select', opts:['aim','vertical'], def:'aim'},
+  {k:'unwrapProj', l:'Unwrap projection (rectilinear = every straight line stays straight, like a normal camera; mercator / equirect = a wide panorama: only upright lines stay straight, level lines curve)', t:'select', opts:['rectilinear','mercator','equirect'], def:'rectilinear'},
+  {k:'rectFov', l:'Unwrap (rectilinear): vertical field of view ° (wider stretches the edges; 100 tracked best)', t:'range', min:80, max:150, step:5, def:100},
+  {k:'unwrapAspect', l:'Stage 3b shape: width ÷ height (1 = square; wider shows more to the sides at the same height)', t:'range', min:1, max:2.4, step:0.05, def:1.6},
+  {k:'unwrapMix', l:'Stage 3b blend: 0 = the stage 3 fisheye crop, 1 = fully straightened (lines straight); 0.5 = halfway', t:'range', min:0, max:1, step:0.05, def:1},
   {k:'unwrapLon', l:'Unwrap: horizontal span °', t:'range', min:120, max:300, step:10, def:200},
   {k:'unwrapLat', l:'Unwrap: vertical span ° (equirect only; mercator keeps proportions)', t:'range', min:90, max:180, step:10, def:160},
-  {k:'unwrapUp', l:'Unwrap: move the centre up °', t:'range', min:-30, max:60, step:5, def:10},
+  {k:'unwrapUp', l:'Unwrap: move the centre up °', t:'range', min:-30, max:60, step:5, def:0},
   {k:'aimMode', l:'Fixed crop aims at', t:'select', opts:['default','torso'], def:'torso'},
   {k:'aimDown', l:'Torso aim: cm below the lens', t:'range', min:0, max:80, step:1, def:40},
   {k:'aimBack', l:'Torso aim: cm behind the lens', t:'range', min:-20, max:40, step:1, def:12},
@@ -357,13 +375,15 @@ const SCHEMA = [
   {k:'wsUrl', l:'Bridge URL', t:'text', def:''},
 ];
 const DEF_CAL = {L:{cx:0.322, cy:0.158, r:0.194}, R:{cx:0.739, cy:0.157, r:0.181}}; // fractions of frame width
-const BUILD = '12-08u';
+const BUILD = '12-08y';
 const STORE = 'mecap.v8';
 let S = {}, CAL = JSON.parse(JSON.stringify(DEF_CAL));
 try { const j = JSON.parse(localStorage.getItem(STORE) || '{}'); S = j.S || {}; if (j.CAL) CAL = j.CAL; } catch(e){}
 for (const f of SCHEMA) if (f.k && S[f.k] === undefined) S[f.k] = f.def;
 if (!S._reqCalOff) { S.requireCal = false; S._reqCalOff = true; } // one-time: calibration is optional now; typed measurements are used
 if (!S._staticCrop) { S.steerFollow = false; S._staticCrop = true; } // one-time: the person-centred crop is static by default (it used to pan and roll with the person)
+if (!S._rect1208b) { Object.assign(S, {unwrapProj:'rectilinear', unwrapMix:1, unwrapAxis:'aim', unwrapUp:0, rectFov:100}); S._rect1208b = true; }
+if (!S._s3a1208) { if (S.trackSrc !== 'crop') S.trackSrc = 'unwrap3a'; S._s3a1208 = true; }   // one-time: the earlier stage 3b (now stage 3a) is the pose input again // one-time: stage 3b as a straight-line (rectilinear) view facing the torso, 100°
 if (!S._best0808) { Object.assign(S, {cropProj:'fisheye', fishFov:200, aimMode:'torso', steerKey:0.2, steerFollow:false}); S._best0808 = true; } // one-time: best-tested crop (fisheye 200, aimed at the torso, 0.2 shift)
 // A static host (GitHub Pages etc.) cannot run the OSC bridge, so there the bridge URL must be typed in.
 const onStaticHost = /(github\.io|githubusercontent\.com|pages\.dev|netlify\.app|vercel\.app)$/.test(location.hostname);
@@ -520,11 +540,12 @@ $('bFull').onclick = () => video.videoWidth && applyCrop({x:0,y:0,w:video.videoW
 /* ---------------------------------------------------------------- WebGL unwrap */
 const gl = document.createElement('canvas').getContext('webgl', {preserveDrawingBuffer:false, antialias:false});
 const VS = `attribute vec2 a; varying vec2 vUv; void main(){ vUv=a*.5+.5; gl_Position=vec4(a,0.,1.); }`;
-const FS = `precision highp float; varying vec2 vUv; uniform sampler2D uTex; uniform vec2 uRes, uC0, uOff; uniform float uF, uR, uHalf, uMode, uKey, uFish, uProj; uniform vec4 uOther; uniform vec4 uSpan; uniform float uMix; uniform vec3 uLook2, uRight2, uUp2, uOtherPx;
+const FS = `precision highp float; varying vec2 vUv; uniform sampler2D uTex; uniform vec2 uRes, uC0, uOff; uniform float uF, uR, uHalf, uMode, uKey, uFish, uProj; uniform vec4 uOther; uniform vec4 uSpan; uniform float uMix; uniform vec3 uLook2, uRight2, uUp2, uOtherPx; uniform float uAsp;
 uniform vec3 uC, uLook, uRight, uUp, uSFwd, uSUp, uSRight; uniform vec4 uMask; uniform float uMaskOn;
  void main(){ vec3 v;
-  if (uOtherPx.z>0. && distance(vUv, uOtherPx.xy)<uOtherPx.z) { gl_FragColor=vec4(.5,.5,.5,1.); return; }   // other-ball patch placed in image space (stages 3 / 3b)
-  if (uMode>0.5) { float lon=(vUv.x*2.-1.)*uSpan.x, lat=(vUv.y*2.-1.)*uSpan.y+uSpan.z; if (uSpan.w>0.5) lat=atan(.5*(exp(lat)-exp(-lat))); v=normalize(cos(lat)*sin(lon)*uRight+sin(lat)*uUp+cos(lat)*cos(lon)*uLook);
+  if (uOtherPx.z>0. && length(vec2(vUv.x-uOtherPx.x, (vUv.y-uOtherPx.y)/uAsp))<uOtherPx.z) { gl_FragColor=vec4(.5,.5,.5,1.); return; }   // other-ball patch placed in image space (stages 3 / 3b)
+  if (uMode>0.5) { if (uSpan.w>1.5) v=normalize(uLook+(vUv.x*2.-1.)*uSpan.x*uRight+((vUv.y*2.-1.)*uSpan.y+uSpan.z)*uUp);   // rectilinear: straight lines stay straight
+    else { float lon=(vUv.x*2.-1.)*uSpan.x, lat=(vUv.y*2.-1.)*uSpan.y+uSpan.z; if (uSpan.w>0.5) lat=atan(.5*(exp(lat)-exp(-lat))); v=normalize(cos(lat)*sin(lon)*uRight+sin(lat)*uUp+cos(lat)*cos(lon)*uLook); }
     if (uMix<0.999) { vec2 xy=vUv*2.-1.; float q=1.-uKey*xy.y; vec3 vf;   // stage 3b blend: mix this pixel's straightened ray with the stage 3 fisheye ray for the same pixel
       if (uFish>0.) { vec2 a=xy/q; float rr=length(a); float th=uProj>0.5 ? 2.*atan(rr*tan(uFish*.5)) : rr*uFish; vec2 dd=rr>1e-6 ? a/rr : vec2(0.); vf=normalize(cos(th)*uLook2+sin(th)*(dd.x*uRight2+dd.y*uUp2)); }
       else { vec2 t=xy*uHalf/q; vf=normalize(uLook2+t.x*uRight2+t.y*uUp2); }
@@ -547,7 +568,7 @@ function initGL(){
   prog=gl.createProgram(); gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS)); gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS)); gl.linkProgram(prog); gl.useProgram(prog);
   const buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
   const loc=gl.getAttribLocation(prog,'a'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
-  for (const n of ['uTex','uRes','uC0','uF','uR','uHalf','uMode','uKey','uFish','uProj','uC','uLook','uRight','uUp','uSFwd','uSUp','uSRight','uMask','uMaskOn','uOff','uOther','uSpan','uMix','uLook2','uRight2','uUp2','uOtherPx']) uni[n]=gl.getUniformLocation(prog,n);
+  for (const n of ['uTex','uRes','uC0','uF','uR','uHalf','uMode','uKey','uFish','uProj','uC','uLook','uRight','uUp','uSFwd','uSUp','uSRight','uMask','uMaskOn','uOff','uOther','uSpan','uMix','uLook2','uRight2','uUp2','uOtherPx','uAsp']) uni[n]=gl.getUniformLocation(prog,n);
   tex=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,tex);
   for (const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,k,v);
 }
@@ -563,21 +584,28 @@ function steerBasis(look){ let up = sub(RIGU, mul(look, dot(RIGU, look))); if (l
 // up (RIGU) and the view only turns sideways toward the aim, so every line parallel to it (door edges, the column, the rig pole) is one straight column.
 // unwrap = [half width (rad), half height, centre row value, projection]; projection 1 = mercator (row value = ln tan(45° + elev/2), conformal).
 const merc = la => Math.log(Math.tan(Math.PI/4 + la/2));
-function unwrapBasis(look){
+// Stage 3b reads its options from the Unwrap settings; stage 3a is the earlier 3b (mercator panorama, half-blended with the fisheye crop).
+const optsB = () => ({axis: S.unwrapAxis, proj: S.unwrapProj, lon: S.unwrapLon, lat: S.unwrapLat, up: S.unwrapUp, fov: S.rectFov, asp: S.unwrapAspect || 1, mix: S.unwrapMix ?? 1});
+const optsA = () => ({axis: S.a3Axis, proj: 'mercator', lon: S.a3Lon, lat: 160, up: S.a3Up, fov: 100, asp: 1, mix: S.a3Mix ?? 0.5});
+function unwrapBasis(look, o = optsB()){
   let fwd = look, vU, vR, el = 0;
-  if (S.unwrapAxis === 'aim'){ const b = steerBasis(look); fwd = b.look; vU = b.vU; vR = b.vR; }
+  if (o.axis === 'aim'){ const b = steerBasis(look); fwd = b.look; vU = b.vU; vR = b.vR; }
   else { vU = RIGU; el = Math.asin(Math.max(-1, Math.min(1, dot(look, vU)))); fwd = sub(look, mul(vU, dot(look, vU))); if (len(fwd) < 1e-3) fwd = [0,0,-1]; fwd = nrm(fwd); vR = cross(fwd, vU); }
-  const hx = rad(S.unwrapLon)/2, c = Math.max(-rad(80), Math.min(rad(80), el + rad(S.unwrapUp)));
-  return {look: fwd, vR, vU, unwrap: S.unwrapProj === 'mercator' ? [hx, hx, merc(c), 1] : [hx, rad(S.unwrapLat)/2, c, 0],
-    mix: S.unwrapMix ?? 1, fb: steerBasis(look), fbHalf: Math.tan(rad(viewFov())/2)}; }   // mix < 1: blend with the stage 3 fisheye ray (fb) of the same pixel
-const useUnwrap = () => S.steer && S.trackSrc === 'unwrap';
-let lastCropBases = [null,null], lastUnwrapBases = [null,null];
+  const hx = rad(o.lon)/2, c = Math.max(-rad(80), Math.min(rad(80), el + rad(o.up))), t = Math.tan(rad(o.fov)/2);
+  // rectilinear: a flat image plane facing fwd; with the vertical axis fwd is level, so upright lines stay parallel, and the window is shifted down to the aim (a shift lens) instead of tilting
+  const asp = o.asp;                                               // width / height of the image
+  return {look: fwd, vR, vU, asp, unwrap: o.proj === 'rectilinear' ? [t*asp, t, Math.tan(Math.max(-rad(70), Math.min(rad(70), el + rad(o.up)))), 2] : o.proj === 'mercator' ? [hx, hx/asp, merc(c), 1] : [hx, rad(o.lat)/2, c, 0],
+    mix: o.mix, fb: steerBasis(look), fbHalf: Math.tan(rad(viewFov())/2)}; }   // mix < 1: blend with the stage 3 fisheye ray (fb) of the same pixel
+const poseSrc = () => !S.steer ? 'crop' : S.trackSrc === 'unwrap3a' ? 'a' : S.trackSrc === 'unwrap' ? 'b' : 'crop';   // which view the pose model reads
+const useUnwrap = () => poseSrc() !== 'crop';
+const srcImgs = () => { const q = poseSrc(); return q === 'a' ? [$('uaL'), $('uaR')] : q === 'b' ? [$('uL'), $('uR')] : [vL, vR]; };
+let lastCropBases = [null,null], lastUnwrapBases = [null,null], lastUnwrapABases = [null,null];
 // Other-ball patch for stages 3 / 3b, in image space: find where the other ball lands in this view (grid search over rayDir), make the patch
 // otherMaskScale x the full mask, and (otherMaskEdge) slide it to the nearest frame edge so its rim touches that edge. -> [u, v (up), r] or null.
 const maskPxCache = new Map();
 function otherMaskPx(b, half, C, Co){
   const R = S.ballMm/20, dv = sub(Co, C), dist = len(dv), nd = mul(dv, 1/dist), ang = Math.asin(Math.min(1, R/dist)) + rad(4), r3 = v => v.map(x => x.toFixed(3)).join(',');
-  const key = [r3(b.look), r3(b.vU), r3(C.map(x => x/10)), r3(nd), b.mix, b.unwrap && b.unwrap.join(','), b.fish, b.key, half.toFixed(3), S.otherMaskScale, S.otherMaskEdge].join('|');
+  const key = [r3(b.look), r3(b.vU), r3(C.map(x => x/10)), r3(nd), b.mix, b.unwrap && b.unwrap.join(','), b.fish, b.key, b.asp, half.toFixed(3), S.otherMaskScale, S.otherMaskEdge].join('|');
   if (maskPxCache.has(key)) return maskPxCache.get(key);
   const N = 32; let best = -2, bx = .5, by = .5;
   for (let a = 0; a <= N; a++) for (let c = 0; c <= N; c++){ const d = dot(rayDir(b, half, a/N, c/N), nd); if (d > best){ best = d; bx = a/N; by = c/N; } }
@@ -588,14 +616,16 @@ function otherMaskPx(b, half, C, Co){
   if (best > Math.cos(ang)){
     const e = 0.004, x2 = bx < 0.5 ? bx + e : bx - e, radPerUnit = Math.acos(Math.min(1, dot(rayDir(b, half, bx, by), rayDir(b, half, x2, by)))) / e;
     const r = Math.min(0.45, ang * S.otherMaskScale / Math.max(1e-6, radPerUnit)); let cx = bx, cy = by;
-    if (S.otherMaskEdge){ const dL = cx, dR = 1-cx, dT = cy, dB = 1-cy, m = Math.min(dL, dR, dT, dB); if (m === dL) cx = r; else if (m === dR) cx = 1-r; else if (m === dT) cy = r; else cy = 1-r; }
+    const a = b.asp || 1;                                          // r is in width units: the full height is 1/a of them
+    if (S.otherMaskEdge){ const dL = cx, dR = 1-cx, dT = cy/a, dB = (1-cy)/a, m = Math.min(dL, dR, dT, dB); if (m === dL) cx = r; else if (m === dR) cx = 1-r; else if (m === dT) cy = r*a; else cy = 1-r*a; }
     res = [cx, 1-cy, r]; }
   if (maskPxCache.size > 64) maskPxCache.clear(); maskPxCache.set(key, res); return res;
 }
 const setOtherMask = (b, half, C, Co) => { const mp = S.maskOther && S.otherMaskScale !== 1 || S.maskOther && S.otherMaskEdge ? otherMaskPx(b, half, C, Co) : null;
-  if (mp){ gl.uniform3f(uni.uOtherPx, mp[0], mp[1], mp[2]); gl.uniform4f(uni.uOther, 0, 0, 1, 2); } else gl.uniform3f(uni.uOtherPx, 0, 0, 0); return mp; };
+  if (mp){ gl.uniform3f(uni.uOtherPx, mp[0], mp[1], mp[2]); gl.uniform1f(uni.uAsp, b.asp || 1); gl.uniform4f(uni.uOther, 0, 0, 1, 2); } else gl.uniform3f(uni.uOtherPx, 0, 0, 0); return mp; };
 function panoBasis(){ const look=[0,0,-1], up=RIGU, vR=cross(look, up), vU=cross(vR, look); return {look, vR, vU}; }
-const rayDir = (b, half, nx, ny) => { const X = nx*2-1, Y = -(ny*2-1), q = 1 - (b.key||0)*Y; if (b.unwrap){ const lo = X*b.unwrap[0], m = Y*b.unwrap[1] + b.unwrap[2], la = b.unwrap[3] ? Math.atan(Math.sinh(m)) : m, vu = nrm(add(add(mul(b.vR, Math.cos(la)*Math.sin(lo)), mul(b.vU, Math.sin(la))), mul(b.look, Math.cos(la)*Math.cos(lo))));
+const rayDir = (b, half, nx, ny) => { const X = nx*2-1, Y = -(ny*2-1), q = 1 - (b.key||0)*Y; if (b.unwrap){ const u = b.unwrap, lo = X*u[0], m = Y*u[1] + u[2], la = u[3] === 1 ? Math.atan(Math.sinh(m)) : m;
+    const vu = u[3] === 2 ? nrm(add(add(b.look, mul(b.vR, X*u[0])), mul(b.vU, m))) : nrm(add(add(mul(b.vR, Math.cos(la)*Math.sin(lo)), mul(b.vU, Math.sin(la))), mul(b.look, Math.cos(la)*Math.cos(lo))));
     return b.fb && b.mix < 0.999 ? nrm(add(mul(rayDir(b.fb, b.fbHalf, nx, ny), 1 - b.mix), mul(vu, b.mix))) : vu; }
   if (b.fish){ const ax = X/q, ay = Y/q, rr = Math.hypot(ax, ay), th = b.proj === 1 ? 2*Math.atan(rr*Math.tan(b.fish/2)) : rr*b.fish, k = rr > 1e-9 ? Math.sin(th)/rr : 0; return nrm(add(mul(b.look, Math.cos(th)), add(mul(b.vR, ax*k), mul(b.vU, ay*k)))); }   // b.fish: half-angle (rad) of an equidistant fisheye crop
   return nrm(add(add(b.look, mul(b.vR, X*half/q + (b.uo||0))), mul(b.vU, Y*half/q + (b.wo||0)))); };   // b.key: keystone (top rows sample a wider angle = shrunk, bottom rows a narrower one = magnified)
@@ -622,37 +652,39 @@ function drawBall(i, Cs, b, half, patch){
   gl.uniform3fv(uni.uC, C); gl.uniform3fv(uni.uLook, b.look); gl.uniform3fv(uni.uRight, b.vR); gl.uniform3fv(uni.uUp, b.vU); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
 const flatMode = (half, b) => { gl.uniform1f(uni.uMode, 0); gl.uniform1f(uni.uHalf, half); gl.uniform2f(uni.uOff, b.uo||0, b.wo||0); gl.uniform1f(uni.uKey, b.key||0); gl.uniform1f(uni.uFish, b.fish||0); gl.uniform1f(uni.uProj, b.proj||0); };
-const blit = (i, s, id) => { const cv = $(id); if (cv.width !== s || cv.height !== s){ cv.width = s; cv.height = s; } cv.getContext('2d').drawImage(gl.canvas, i*s, 0, s, s, 0, 0, s, s); };
+const blit = (i, w, h, id) => { const cv = $(id); if (cv.width !== w || cv.height !== h){ cv.width = w; cv.height = h; } cv.getContext('2d').drawImage(gl.canvas, i*w, 0, w, h, 0, 0, w, h); };
+const unwrapW = () => 2*Math.round(S.viewSize * (S.unwrapAspect || 1) / 2);   // stage 3b width (its height is the view size)
 // Draws the views in need ({crop, unwrap, wide, pano}; default: every view that is switched on) and returns the bases of the pose model's input.
 // The main loop asks only for the pose input and the cards that are on screen.
 function renderViews(CL, CR, need){
-  need = need || {crop: true, unwrap: S.steer, wide: S.runWide, pano: S.showPano};
+  need = need || {crop: true, ua: S.steer, unwrap: S.steer, wide: S.runWide, pano: S.showPano};
   const s = S.viewSize, Cs = frameCs = [CL, CR], half = Math.tan(rad(viewFov())/2);
-  if (gl.canvas.width !== 2*s || gl.canvas.height !== s){ gl.canvas.width = 2*s; gl.canvas.height = s; }
+  const gw = Math.max(s, unwrapW()); if (gl.canvas.width !== 2*gw || gl.canvas.height !== s){ gl.canvas.width = 2*gw; gl.canvas.height = s; }
   gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,srcC);
   gl.uniform1i(uni.uTex,0); gl.uniform2f(uni.uRes,VW,VH); gl.uniform2f(uni.uC0,VW/2,VH/2); gl.uniform1f(uni.uF,focalPx()); gl.uniform1f(uni.uR,S.ballMm/20); gl.uniform1f(uni.uMaskOn, S.maskOn ? 1 : 0);
   updateRig(); maskSwap = dot(CL, rigRight()) > dot(CR, rigRight());     // the mask was measured with the wearer's left ball first
   for (const i of [0,1]){ const look = S.steer ? aimFor(i, Cs[i]) : null;
-    lastCropBases[i] = S.steer ? steerBasis(look) : viewBasis(Cs[i], S.yaw, S.pitch); lastUnwrapBases[i] = S.steer ? unwrapBasis(look) : null; lastWideBases[i] = viewBasis(Cs[i], S.yaw, S.pitch); }
+    lastCropBases[i] = S.steer ? steerBasis(look) : viewBasis(Cs[i], S.yaw, S.pitch); lastUnwrapBases[i] = S.steer ? unwrapBasis(look) : null; lastUnwrapABases[i] = S.steer ? unwrapBasis(look, optsA()) : null; lastWideBases[i] = viewBasis(Cs[i], S.yaw, S.pitch); }
   if (need.crop){                                                 // stage 3: the person-centred crop
     for (const i of [0,1]){ const b = lastCropBases[i]; flatMode(half, b); gl.viewport(i*s,0,s,s); drawBall(i, Cs, b, half, true); }
-    blit(0, s, 'vL'); blit(1, s, 'vR'); }
-  if (need.unwrap && S.steer){                                    // stage 3b: the same balls unwrapped flat
-    gl.uniform1f(uni.uMode, 1); gl.uniform2f(uni.uOff, 0, 0);
-    for (const i of [0,1]){ const b = lastUnwrapBases[i], f = b.fb; gl.uniform4f(uni.uSpan, b.unwrap[0], b.unwrap[1], b.unwrap[2], b.unwrap[3]); gl.uniform1f(uni.uMix, b.mix);
+    blit(0, s, s, 'vL'); blit(1, s, s, 'vR'); }
+  const unwrapTo = (bases, w, ids) => { gl.uniform1f(uni.uMode, 1); gl.uniform2f(uni.uOff, 0, 0);   // stages 3a / 3b: the same balls unwrapped
+    for (const i of [0,1]){ const b = bases[i], f = b.fb; gl.uniform4f(uni.uSpan, b.unwrap[0], b.unwrap[1], b.unwrap[2], b.unwrap[3]); gl.uniform1f(uni.uMix, b.mix);
       gl.uniform3fv(uni.uLook2, f.look); gl.uniform3fv(uni.uRight2, f.vR); gl.uniform3fv(uni.uUp2, f.vU); gl.uniform1f(uni.uHalf, b.fbHalf); gl.uniform1f(uni.uKey, f.key||0); gl.uniform1f(uni.uFish, f.fish||0); gl.uniform1f(uni.uProj, f.proj||0);
-      gl.viewport(i*s,0,s,s); drawBall(i, Cs, b, b.fbHalf, true); }
-    blit(0, s, 'uL'); blit(1, s, 'uR'); }
+      gl.viewport(i*w,0,w,s); drawBall(i, Cs, b, b.fbHalf, true); }
+    blit(0, w, s, ids[0]); blit(1, w, s, ids[1]); };
+  if (need.ua && S.steer) unwrapTo(lastUnwrapABases, s, ['uaL', 'uaR']);
+  if (need.unwrap && S.steer) unwrapTo(lastUnwrapBases, unwrapW(), ['uL', 'uR']);
   if (need.wide) renderWide([0,1]);
   if (need.pano){                                                 // stage 1: equirectangular panorama of each ball (2:1), centre = looking back at the wearer
     const pb = panoBasis(); gl.uniform1f(uni.uMode, 1); gl.uniform2f(uni.uOff, 0, 0); gl.uniform4f(uni.uSpan, Math.PI, Math.PI/2, 0, 0); gl.uniform1f(uni.uMix, 1); gl.viewport(0, 0, 2*s, s);
     for (const i of [0,1]){ drawBall(i, Cs, pb, 0, false); const cv = $(i ? 'pR' : 'pL'); if (cv.width !== s || cv.height !== s/2){ cv.width = s; cv.height = s/2; } cv.getContext('2d').drawImage(gl.canvas, 0, 0, 2*s, s, 0, 0, s, s/2); } }
-  return (useUnwrap() ? lastUnwrapBases : lastCropBases).slice();
+  const q = poseSrc(); return (q === 'a' ? lastUnwrapABases : q === 'b' ? lastUnwrapBases : lastCropBases).slice();
 }
 // Stage 2: the fixed wide window. Drawn for its card, or on demand for one ball when stage 3 lost the person there (the fallback).
 function renderWide(ids){
   const s = S.viewSize, wh = wideHalf();
-  for (const i of ids){ const b = lastWideBases[i]; flatMode(wh, b); gl.viewport(i*s,0,s,s); drawBall(i, frameCs, b, wh, false); blit(i, s, i ? 'wdR' : 'wdL'); }
+  for (const i of ids){ const b = lastWideBases[i]; flatMode(wh, b); gl.viewport(i*s,0,s,s); drawBall(i, frameCs, b, wh, false); blit(i, s, s, i ? 'wdR' : 'wdL'); }
 }
 
 /* ---------------------------------------------------------------- in-browser ball finder (runs in a Web Worker so the page stays smooth) */
@@ -942,7 +974,7 @@ function steerUpdate(i, C, d, b){
 }
 function runTracking(CL, CR, bases, ts, need){
   need = need || {wide: S.runWide};
-  const size = S.viewSize, imgs = useUnwrap() ? [$('uL'), $('uR')] : [vL, vR], out = {pose:null, hands:[], face:null, p2:[{},{}], wdet:[null,null], wran:[false,false]}, det = out.p2, Cs = [CL, CR];
+  const size = S.viewSize, imgs = srcImgs(), out = {pose:null, hands:[], face:null, p2:[{},{}], wdet:[null,null], wran:[false,false]}, det = out.p2, Cs = [CL, CR];
   for (const i of [0,1]){ const t = ts + i*0.01;
     if (LM.pose[i]) { const r = POSE_IMAGE ? LM.pose[i].detect(imgs[i]) : LM.pose[i].detectForVideo(imgs[i], t); det[i].pose = r.landmarks[0] || null; }
     if (LM.hands[i]) det[i].hands = LM.hands[i].detectForVideo(imgs[i], t).landmarks;
@@ -1030,7 +1062,7 @@ const sendOsc = buf => { if (wsOpen && ws.bufferedAmount < 2e6) ws.send(buf); };
 const M = 0.01;                                                          // cm -> m
 const toOut = p => [dot(p,rigRight())*M, dot(p,RIGU)*M, -p[2]*M];                           // x right, y up, z toward the wearer (right-handed)
 function emit(res, det, size){
-  const w = size, h = size; sendOsc(oscPacket('/camerainfo', [w,h,0,0], []));
+  const w = srcImgs()[0].width || size, h = size; sendOsc(oscPacket('/camerainfo', [w,h,0,0], []));
   const s2 = S.src2d === 'right' ? 1 : S.src2d === 'left' ? 0 : null;
   const pick = (pl, pr) => s2 !== null ? [pl,pr][s2] : (pl && (!pr || mean2(pl) >= mean2(pr)) ? pl : pr);
   const mean2 = a => a.reduce((s,l)=>s+(l.visibility??1),0)/a.length;
@@ -1340,29 +1372,29 @@ function drawOverlay(){
 }
 const P17 = new Set([0,2,5,7,8,11,12,13,14,15,16,23,24,25,26,27,28]);
 function drawGeometry(x, clean, det, b, half, size, check){
-  x.canvas.width !== size && (x.canvas.width = x.canvas.height = size); x.drawImage(clean, 0, 0);
+  const W = clean.width || size, H = clean.height || size; if (x.canvas.width !== W || x.canvas.height !== H){ x.canvas.width = W; x.canvas.height = H; } x.drawImage(clean, 0, 0);
   if (S.showGrid || S.showCross){
-    const noGrid = b.unwrap && b.mix < 0.999, uo = b.uo||0, wo = b.wo||0, toX = th => b.unwrap ? (th/b.unwrap[0]+1)/2*size : b.fish ? (th/b.fish+1)/2*size : ((Math.tan(th)-uo)/half+1)/2*size, toY = th => b.unwrap ? (1-((b.unwrap[3] ? merc(th) : th)-b.unwrap[2])/b.unwrap[1])/2*size : b.fish ? (1-th/b.fish)/2*size : (1-(Math.tan(th)-wo)/half)/2*size;
+    const noGrid = b.unwrap && b.mix < 0.999, uo = b.uo||0, wo = b.wo||0, toX = th => b.unwrap ? ((b.unwrap[3] === 2 ? Math.tan(th) : th)/b.unwrap[0]+1)/2*W : b.fish ? (th/b.fish+1)/2*W : ((Math.tan(th)-uo)/half+1)/2*W, toY = th => b.unwrap ? (1-((b.unwrap[3] === 2 ? Math.tan(th) : b.unwrap[3] ? merc(th) : th)-b.unwrap[2])/b.unwrap[1])/2*H : b.fish ? (1-th/b.fish)/2*H : (1-(Math.tan(th)-wo)/half)/2*H;
     x.lineWidth = 1;
     if (S.showGrid && !noGrid) for (let a=-75;a<=75;a+=15){ x.strokeStyle = a===0 ? 'rgba(255,255,255,.5)' : 'rgba(92,200,255,.25)'; const px = toX(rad(a)), py = toY(rad(a));
-      x.beginPath(); x.moveTo(px,0); x.lineTo(px,size); x.moveTo(0,py); x.lineTo(size,py); x.stroke(); x.fillStyle='rgba(92,200,255,.6)'; x.font='11px sans-serif'; x.fillText(a+'°', px+2, 11); x.fillText(a+'°', 2, py-2); }
-    if (S.showCross){ x.strokeStyle='#ff0'; x.beginPath(); x.moveTo(size/2-14,size/2); x.lineTo(size/2+14,size/2); x.moveTo(size/2,size/2-14); x.lineTo(size/2,size/2+14); x.stroke(); }
+      x.beginPath(); x.moveTo(px,0); x.lineTo(px,H); x.moveTo(0,py); x.lineTo(W,py); x.stroke(); x.fillStyle='rgba(92,200,255,.6)'; x.font='11px sans-serif'; x.fillText(a+'°', px+2, 11); x.fillText(a+'°', 2, py-2); }
+    if (S.showCross){ x.strokeStyle='#ff0'; x.beginPath(); x.moveTo(W/2-14,H/2); x.lineTo(W/2+14,H/2); x.moveTo(W/2,H/2-14); x.lineTo(W/2,H/2+14); x.stroke(); }
   }
   if (!det) return;
   const th = S.minVis, vis = l => l.visibility ?? 1;
   if (S.showSkel && conns){ x.lineWidth = 2.5;
     for (const {start:a, end:c} of conns){ const A=det[a], B=det[c]; if (!S.showAll33 && !(P17.has(a) && P17.has(c))) continue;
-      const v = Math.min(vis(A), vis(B)); x.strokeStyle = check === 'bad' ? (v >= th ? '#ff9f1a' : 'rgba(255,159,26,.4)') : v >= th ? '#5be28a' : 'rgba(255,107,107,.45)'; x.beginPath(); x.moveTo(A.x*size,A.y*size); x.lineTo(B.x*size,B.y*size); x.stroke(); } }
+      const v = Math.min(vis(A), vis(B)); x.strokeStyle = check === 'bad' ? (v >= th ? '#ff9f1a' : 'rgba(255,159,26,.4)') : v >= th ? '#5be28a' : 'rgba(255,107,107,.45)'; x.beginPath(); x.moveTo(A.x*W,A.y*H); x.lineTo(B.x*W,B.y*H); x.stroke(); } }
   det.forEach((l,i) => { if (!S.showAll33 && !P17.has(i)) return;
-    x.fillStyle = vis(l) >= th ? '#fff' : '#ff6b6b'; x.beginPath(); x.arc(l.x*size, l.y*size, vis(l) >= th ? 3.5 : 2.5, 0, 7); x.fill(); });
-  if (check === 'bad'){ x.fillStyle = 'rgba(255,159,26,.92)'; x.fillRect(0, 0, size, 26); x.fillStyle = '#000'; x.font = '600 14px system-ui,sans-serif'; x.fillText('FACE BELOW SHOULDERS: rejected', 8, 18); }
+    x.fillStyle = vis(l) >= th ? '#fff' : '#ff6b6b'; x.beginPath(); x.arc(l.x*W, l.y*H, vis(l) >= th ? 3.5 : 2.5, 0, 7); x.fill(); });
+  if (check === 'bad'){ x.fillStyle = 'rgba(255,159,26,.92)'; x.fillRect(0, 0, W, 26); x.fillStyle = '#000'; x.font = '600 14px system-ui,sans-serif'; x.fillText('FACE BELOW SHOULDERS: rejected', 8, 18); }
 }
 function drawViews(det, size, need){                // hands / face on top of the pose input's geometry card (after drawStages redrew it)
-  if (!S.hands && !S.face) return; const uw = useUnwrap(); if (!(uw ? need.unwrap && seen('unwrapCard') : seen('cropCard'))) return;
-  for (const [i,ctx] of [[0,$(uw ? 'yL' : 'xL').getContext('2d')],[1,$(uw ? 'yR' : 'xR').getContext('2d')]]){
-    ctx.lineWidth = 2; const dot=(l,col,r=3)=>{ ctx.fillStyle=col; ctx.beginPath(); ctx.arc(l.x*size,l.y*size,r,0,7); ctx.fill(); };
+  if (!S.hands && !S.face) return; const q = poseSrc(), gx = {a: 'ya', b: 'y', crop: 'x'}[q]; if (!seen({a: 'unwrapACard', b: 'unwrapCard', crop: 'cropCard'}[q])) return;
+  for (const [i,ctx] of [[0,$(gx+'L').getContext('2d')],[1,$(gx+'R').getContext('2d')]]){
+    const W = ctx.canvas.width, H = ctx.canvas.height; ctx.lineWidth = 2; const dot=(l,col,r=3)=>{ ctx.fillStyle=col; ctx.beginPath(); ctx.arc(l.x*W,l.y*H,r,0,7); ctx.fill(); };
     const d = det[i]; if (!d) continue;
-    for (const hd of d.hands||[]){ ctx.strokeStyle='#ff6bd6'; for (const [a,b] of HAND_EDGES){ ctx.beginPath(); ctx.moveTo(hd[a].x*size,hd[a].y*size); ctx.lineTo(hd[b].x*size,hd[b].y*size); ctx.stroke(); } hd.forEach(l=>dot(l,'#fff',2)); }
+    for (const hd of d.hands||[]){ ctx.strokeStyle='#ff6bd6'; for (const [a,b] of HAND_EDGES){ ctx.beginPath(); ctx.moveTo(hd[a].x*W,hd[a].y*H); ctx.lineTo(hd[b].x*W,hd[b].y*H); ctx.stroke(); } hd.forEach(l=>dot(l,'#fff',2)); }
     if (d.face) for (const j of FACE76) dot(d.face[j],'#ffd35c',2);
   }
 }
@@ -1375,19 +1407,22 @@ c3.addEventListener('pointerup', () => drag3 = null);
 function drawStages(CL, CR, need){
   const s = S.viewSize, half = Math.tan(rad(viewFov())/2), wh = wideHalf(), Cs = [CL, CR], uw = useUnwrap();
   const mv = d => d ? (d.reduce((a,l)=>a+(l.visibility??1),0)/d.length).toFixed(2) : '-';
-  const sc = need.crop && seen('cropCard'), su = need.unwrap && S.steer && seen('unwrapCard'), sp = seen('panoCard');
+  const sc = need.crop && seen('cropCard'), su = need.unwrap && S.steer && seen('unwrapCard'), sa = need.ua && S.steer && seen('unwrapACard'), sp = seen('panoCard'), q = poseSrc();
+  const elsewhere = k => 'display only: the pose model runs on ' + {a: 'stage 3a', b: 'stage 3b', crop: 'stage 3'}[k] + ' (Pose model input)';
   for (const i of [0,1]){
     const id = 'LR'[i], det = lastDet[i] && lastDet[i].pose, wd = lastRes.wdet ? lastRes.wdet[i] : null, ran = !!(lastRes.wran && lastRes.wran[i]);
     const c = wStats, e = $('pDetW'+id), inv = wCheck[i] === 'bad';
     e.textContent = `wide ${id}: ${!S.runWide ? 'off' : !ran ? 'standby' : wd ? wd.filter(l=>(l.visibility??1)>=S.minVis).length+'/33' : 'none'}${inv ? ' INVERTED' : ''} · hit ${c.n[i] ? Math.round(100*c.hit[i]/c.n[i]) : 0}% · inverted ${c.bad[i]}/${c.chk[i]}`; e.className = 'pill ' + (!S.runWide || !ran ? '' : wd && !inv ? 'ok' : 'bad');
     if (sc){ drawGeometry($('x'+id).getContext('2d'), $('v'+id), uw ? null : det, lastCropBases[i], half, s, uw ? 'na' : lastCheck[i]);
-      $('t'+id).textContent = S.steer && S.cropProj !== 'perspective' ? `${S.cropProj} ${S.fishFov}°` : `fov ${viewFov()}°`; $('h'+id).textContent = uw ? 'display only: the pose model runs on stage 3b' : det ? `mean vis ${mv(det)}` : `no detection (lost ${lostN[i]})`; }
-    if (su){ drawGeometry($('y'+id).getContext('2d'), $('u'+id), uw ? det : null, lastUnwrapBases[i], half, s, uw ? lastCheck[i] : 'na');
-      $('un'+id).textContent = `blend ${S.unwrapMix} · ${S.unwrapProj} ${S.unwrapLon}°${S.unwrapProj === 'equirect' ? ' × ' + S.unwrapLat + '°' : ''}, ${S.unwrapAxis} axis, centre ${S.unwrapUp >= 0 ? '+' : ''}${S.unwrapUp}°`; $('ug'+id).textContent = !uw ? 'display only: the pose model runs on stage 3 (set Pose model input = unwrap)' : det ? `mean vis ${mv(det)}` : `no detection (lost ${lostN[i]})`; }
+      $('t'+id).textContent = S.steer && S.cropProj !== 'perspective' ? `${S.cropProj} ${S.fishFov}°` : `fov ${viewFov()}°`; $('h'+id).textContent = uw ? elsewhere(q) : det ? `mean vis ${mv(det)}` : `no detection (lost ${lostN[i]})`; }
+    if (sa){ drawGeometry($('ya'+id).getContext('2d'), $('ua'+id), q === 'a' ? det : null, lastUnwrapABases[i], half, s, q === 'a' ? lastCheck[i] : 'na');
+      $('una'+id).textContent = `blend ${S.a3Mix} · mercator ${S.a3Lon}°, ${S.a3Axis} axis, centre ${S.a3Up >= 0 ? '+' : ''}${S.a3Up}°`; $('uga'+id).textContent = q !== 'a' ? elsewhere(q) : det ? `mean vis ${mv(det)}` : `no detection (lost ${lostN[i]})`; }
+    if (su){ drawGeometry($('y'+id).getContext('2d'), $('u'+id), q === 'b' ? det : null, lastUnwrapBases[i], half, s, q === 'b' ? lastCheck[i] : 'na');
+      $('un'+id).textContent = `blend ${S.unwrapMix} · ${S.unwrapProj} ${S.unwrapProj === 'rectilinear' ? S.rectFov : S.unwrapLon}°${S.unwrapProj === 'equirect' ? ' × ' + S.unwrapLat + '°' : ''}, ${S.unwrapAxis} axis, centre ${S.unwrapUp >= 0 ? '+' : ''}${S.unwrapUp}°`; $('ug'+id).textContent = q !== 'b' ? elsewhere(q) : det ? `mean vis ${mv(det)}` : `no detection (lost ${lostN[i]})`; }
     if (need.wide){ drawGeometry($('wo'+id).getContext('2d'), $('wd'+id), wd, lastWideBases[i], wh, s, wCheck[i]);
       $('s'+id).textContent = `ball ${len(Cs[i]).toFixed(1)} cm away`; $('g'+id).textContent = wd ? `mean vis ${mv(wd)}` : 'no detection'; }
     if (sp){ const [ao, al] = aim[i] ? lonLat(aim[i]).map(v => v*180/Math.PI) : [0,0];
-      $('pn'+id).textContent = S.steer ? `aim lon ${ao.toFixed(0)}° lat ${al.toFixed(0)}° · crop ${S.cropProj !== 'perspective' ? S.cropProj + ' ' + S.fishFov : S.steerFov}°${uw ? ' · pose input: stage 3b unwrap' : ''}` : 'steering off (level view)'; }
+      $('pn'+id).textContent = S.steer ? `aim lon ${ao.toFixed(0)}° lat ${al.toFixed(0)}° · crop ${S.cropProj !== 'perspective' ? S.cropProj + ' ' + S.fishFov : S.steerFov}°${uw ? ' · pose input: stage 3' + q : ''}` : 'steering off (level view)'; }
   }
 }
 // The outline of a view (its four edges traced through rayDir) and landmark dots, in a panorama
@@ -1549,9 +1584,9 @@ function drawFS(){
   fsx.setLineDash([]);
   // the real unwrapped views, bottom-right corner
   const size = Math.round(Math.min(cw, ch) * (cw > ch ? 0.34 : 0.26)), m = Math.round(10 * dpr), stack = 2 * size + 3 * m > cw;
-  (useUnwrap() ? [[$('uL'), 'left unwrapped'], [$('uR'), 'right unwrapped']] : [[vL, 'left view'], [vR, 'right view']]).forEach(([cv_, label], i) => {
+  srcImgs().map((c, i) => [c, (i ? 'right ' : 'left ') + (useUnwrap() ? 'unwrapped' : 'view')]).forEach(([cv_, label], i) => {
     const x = cw - size - m - (stack ? 0 : (1 - i) * (size + m)), y = ch - size - m - (stack ? (1 - i) * (size + m) : 0);
-    fsx.fillStyle = '#000'; fsx.fillRect(x, y, size, size); if (cv_.width) fsx.drawImage(cv_, x, y, size, size);
+    fsx.fillStyle = '#000'; fsx.fillRect(x, y, size, size); if (cv_.width){ const dh = size * cv_.height / cv_.width; fsx.drawImage(cv_, x, y + (size - dh)/2, size, dh); }
     fsx.strokeStyle = '#fff'; fsx.lineWidth = 2 * dpr; fsx.strokeRect(x, y, size, size); fsx.fillStyle = '#fff'; fsx.font = `600 ${Math.round(14 * dpr)}px system-ui,sans-serif`; fsx.fillText(label, x + 8 * dpr, y + 20 * dpr); });
   const g = geoInfo(); $('fsTxt').textContent = `${$('pRims').textContent}\n${$('geo').textContent}\n${$('pFps').textContent} · ${$('pMp').textContent}`;
 }
@@ -1559,8 +1594,8 @@ function drawFS(){
 /* ---------------------------------------------------------------- main loop */
 // Which cards are on screen (and the page visible): a view that is neither the pose model's input nor on screen is not built at all.
 const onScreen = {}, seen = id => !document.hidden && !!onScreen[id];
-{ const io = new IntersectionObserver(es => { for (const e of es) onScreen[e.target.id] = e.isIntersecting; }); for (const id of ['camCard','panoCard','wideCard','cropCard','unwrapCard','card3d']) io.observe($(id)); }
-function showCards(){ $('unwrapCard').style.display = S.steer ? '' : 'none'; }
+{ const io = new IntersectionObserver(es => { for (const e of es) onScreen[e.target.id] = e.isIntersecting; }); for (const id of ['camCard','panoCard','wideCard','cropCard','unwrapACard','unwrapCard','card3d']) io.observe($(id)); }
+function showCards(){ for (const id of ['unwrapACard','unwrapCard']) $(id).style.display = S.steer ? '' : 'none'; }
 showCards();
 let lastBases = [null,null], frameNo = 0, lastT = 0, fpsAcc = [], busy = false, lastRes = {pose:null,hands:[],face:null}, lastDet = [{},{}];
 function tick(){
@@ -1571,7 +1606,7 @@ function tick(){
   try {
     const CL = fitSphere(circPx(CAL.L)), CR = fitSphere(circPx(CAL.R));
     if (CL && CR){
-      const uw = useUnwrap(), need = {crop: !uw || seen('cropCard'), unwrap: uw || (S.steer && seen('unwrapCard')), wide: S.runWide && seen('wideCard'), pano: S.showPano && seen('panoCard')};
+      const q = poseSrc(), need = {crop: q === 'crop' || seen('cropCard'), ua: q === 'a' || (S.steer && seen('unwrapACard')), unwrap: q === 'b' || (S.steer && seen('unwrapCard')), wide: S.runWide && seen('wideCard'), pano: S.showPano && seen('panoCard')};
       const bases = renderViews(CL, CR, need); lastBases = bases; const t1 = performance.now();
       const res = runTracking(CL, CR, bases, t1, need); lastRes = res; lastDet = res.p2; const t2 = performance.now();
       calCheck(CL, CR); emit(res, res.p2, S.viewSize); updateTri3(res, [CL, CR]); update3dUI(); sendView();
@@ -1610,7 +1645,7 @@ const q = new URLSearchParams(location.search);
 if (q.get('video')) useFile(q.get('video')).catch(e=>log('video: '+e.message));
 window.__mecap = {cm, toOut, rigRight: () => rigRight(), getRIGU: () => RIGU, calib, calSolve, calFrame, calStart, bcalOpen, S, CAL, get cal(){ return {open:calOpen, active:calActive(), lock:lockCount, f:fSolved}; }, get res(){return lastRes}, get det(){return lastDet}, fitSphere, circPx, viewBasis, pixelRay, triangulate, S2: S};
 // geometry test hooks (round-trip test: synthetic point -> camera pixel -> unwrap -> crop pixel -> ray -> 3D)
-window.__mecap.geo = {mirrorPoint, rayDir, steerBasis, unwrapBasis, useUnwrap, renderViews, focalPx, aimFor, viewFov, updateRig, srcC, vL, vR, get VW(){ return VW; }, get VH(){ return VH; }, get RIGU(){ return RIGU; }};
+window.__mecap.geo = {mirrorPoint, rayDir, steerBasis, unwrapBasis, optsA, optsB, poseSrc, useUnwrap, renderViews, focalPx, aimFor, viewFov, updateRig, srcC, vL, vR, get VW(){ return VW; }, get VH(){ return VH; }, get RIGU(){ return RIGU; }};
 </script>
 </body>
 </html>
